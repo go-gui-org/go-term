@@ -118,9 +118,8 @@ func TestHelpColumns(t *testing.T) {
 		ww, wh   int
 		wantCols int
 	}{
-		// 37 rows + 2 headers ≈ 558px in one column. A full-height display
-		// swallows that, so stay at one column — narrower and more scannable.
-		{"tall display", 1440, 900, 1},
+		// Two columns is the default even when one column would fit the height.
+		{"tall display", 1440, 900, 2},
 		// falcon's default window: 600px tall leaves a ~510px budget, so the
 		// list widens to two columns rather than overflowing.
 		{"default window", 900, 600, 2},
