@@ -15,9 +15,14 @@ const (
 	helpColGap  = 28  // gap between columns, px
 	helpMaxCols = 2
 
+	// helpSectionGap is the blank space above every section header except the
+	// first in a column, px. It is only on the help page: the palette and theme
+	// browser share helpHeader and have a single header each.
+	helpSectionGap = 10
+
 	// helpHeaderExtra is the per-section cost above one text line: the
-	// header's own padding plus the divider rule.
-	helpHeaderExtra = 6
+	// header's own padding, the divider rule and the gap above it.
+	helpHeaderExtra = 6 + helpSectionGap
 
 	// helpLineFactor converts a font size to a rendered line height. An
 	// estimate — no DrawContext exists at view-build time — deliberately
@@ -41,6 +46,11 @@ const helpScrollID = "goterm-help-scroll"
 type helpSection struct {
 	title string
 	rows  []term.ShortcutInfo // reuses the existing Label/Keys pair
+
+	// opensColumn pins the section to the top of the second column when the
+	// page has two. The Terminal section sets it: it is the list readers look
+	// up most, and a fixed place beats one that moves as other sections grow.
+	opensColumn bool
 }
 
 // toggleHelp shows or hides the keyboard-shortcut page and rebuilds
@@ -81,10 +91,22 @@ func (ws *Workspace) helpSections() []helpSection {
 		termRows = active.Shortcuts()
 	}
 
-	return []helpSection{
+	secs := []helpSection{
 		{title: "Workspace", rows: wsRows},
-		{title: "Terminal", rows: termRows},
+		{title: "Terminal", rows: termRows, opensColumn: true},
+		{title: "Mouse", rows: ws.helpMouseRows()},
+		{title: "Lists and search", rows: ws.helpOverlayRows()},
+		{title: "Palette only", rows: ws.helpPaletteOnlyRows()},
+		{title: "Session", rows: ws.helpSessionRows()},
 	}
+	// An empty section would print a header over nothing.
+	out := secs[:0]
+	for _, s := range secs {
+		if len(s.rows) > 0 {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // sectionUnits is a section's height in text lines: one per row plus the
@@ -92,56 +114,124 @@ func (ws *Workspace) helpSections() []helpSection {
 // helpHeaderExtra instead.
 func sectionUnits(s helpSection) int { return len(s.rows) + 1 }
 
-// packSections distributes sections across cols, splitting a section's rows
-// across a column boundary only when it alone overruns the target. The
-// continuation repeats the title so a column never opens with orphaned rows.
-//
-// With today's two near-equal sections at cols == 2 this lands Workspace left
-// and Terminal right without splitting either — the natural outcome of the
-// balance rule, not a special case.
+// packSections lays sections out in cols columns. With two columns and a
+// section marked opensColumn, that section tops column two and the rest are
+// shared between the columns to even their heights (packPinned). Otherwise
+// sections keep their order (packContiguous).
 func packSections(secs []helpSection, cols int) [][]helpSection {
+	if cols == 2 {
+		for i, s := range secs {
+			if s.opensColumn {
+				return packPinned(secs, i)
+			}
+		}
+	}
+	return packContiguous(secs, cols)
+}
+
+// packPinned puts secs[pin] first in column two and divides every other
+// section between the two columns so the taller column is as short as
+// possible. Order inside a column follows the input order. Ties go to the
+// split that keeps the earliest sections in column one, so a page that is
+// already even reads in its natural order.
+//
+// It tries every subset: with k free sections that is 2^k, and k is under ten.
+func packPinned(secs []helpSection, pin int) [][]helpSection {
+	free := make([]int, 0, len(secs)-1)
+	for i := range secs {
+		if i != pin {
+			free = append(free, i)
+		}
+	}
+	k := len(free)
+	pinUnits := sectionUnits(secs[pin])
+
+	bestMask, bestMax := 0, -1
+	// Bit (k-1-j) set means free[j] goes to column one. Counting down from the
+	// all-ones mask visits "earliest sections in column one" first, and the
+	// strict < below keeps the first such mask among equals.
+	for mask := 1<<k - 1; mask >= 0; mask-- {
+		h1, h2 := 0, pinUnits
+		for j, idx := range free {
+			if mask>>(k-1-j)&1 == 1 {
+				h1 += sectionUnits(secs[idx])
+			} else {
+				h2 += sectionUnits(secs[idx])
+			}
+		}
+		if m := max(h1, h2); bestMax < 0 || m < bestMax {
+			bestMask, bestMax = mask, m
+		}
+	}
+
+	var c1, c2 []helpSection
+	c2 = append(c2, secs[pin])
+	for j, idx := range free {
+		if bestMask>>(k-1-j)&1 == 1 {
+			c1 = append(c1, secs[idx])
+		} else {
+			c2 = append(c2, secs[idx])
+		}
+	}
+	return [][]helpSection{c1, c2}
+}
+
+// packContiguous distributes whole sections across cols, in order, so that the
+// tallest column is as short as it can be. A section is never split: a title
+// repeated over a continuation read as two different sections, and the reader
+// could not tell that the second column finished the first one's list. The
+// price is a less even balance when one section is much taller than the rest;
+// the page scrolls for any overflow anyway.
+//
+// This is the linear-partition problem. The smallest column capacity that
+// still fits every section in cols columns is found by binary search, then
+// sections fill columns greedily to that capacity. Section counts are tiny,
+// so the cost does not matter.
+func packContiguous(secs []helpSection, cols int) [][]helpSection {
 	if cols < 1 {
 		cols = 1
 	}
-	total := 0
+	// Bounds for the search: no column can be shorter than the tallest section
+	// (it is never split), and one column holding everything is always enough.
+	lo, hi := 0, 0
 	for _, s := range secs {
-		total += sectionUnits(s)
+		u := sectionUnits(s)
+		lo = max(lo, u)
+		hi += u
 	}
-	target := (total + cols - 1) / cols // ceil: the tallest column allowed
+	// fits reports whether greedy filling to capacity c needs <= cols columns.
+	fits := func(c int) bool {
+		used, n := 0, 1
+		for _, s := range secs {
+			u := sectionUnits(s)
+			if used+u > c {
+				n++
+				used = 0
+			}
+			used += u
+		}
+		return n <= cols
+	}
+	for lo < hi {
+		mid := (lo + hi) / 2
+		if fits(mid) {
+			hi = mid
+		} else {
+			lo = mid + 1
+		}
+	}
 
 	out := make([][]helpSection, 0, cols)
-	var cur []helpSection
-	curUnits := 0
-
+	cur := make([]helpSection, 0, len(secs))
+	used := 0
 	for _, s := range secs {
-		rows := s.rows
-		for {
-			// The last column is the remainder bucket: never split into a
-			// column that does not exist.
-			if len(out) == cols-1 {
-				cur = append(cur, helpSection{title: s.title, rows: rows})
-				curUnits += len(rows) + 1
-				break
-			}
-			free := target - curUnits - 1 // -1 for this section's header line
-			if free <= 0 {
-				// No room for even a header here; start the next column.
-				out = append(out, cur)
-				cur, curUnits = nil, 0
-				continue
-			}
-			if len(rows) <= free {
-				cur = append(cur, helpSection{title: s.title, rows: rows})
-				curUnits += len(rows) + 1
-				break
-			}
-			// Section overruns the column: take what fits, carry the rest
-			// into the next column under a repeated title.
-			cur = append(cur, helpSection{title: s.title, rows: rows[:free]})
-			rows = rows[free:]
+		u := sectionUnits(s)
+		if used+u > lo && len(cur) > 0 {
 			out = append(out, cur)
-			cur, curUnits = nil, 0
+			cur, used = nil, 0
 		}
+		cur = append(cur, s)
+		used += u
 	}
 	out = append(out, cur)
 	for len(out) < cols {
@@ -222,7 +312,15 @@ func (ws *Workspace) helpView(w, h float32) gui.View {
 		c.Width = helpColW
 		c.Spacing = gui.SpacingTight
 		views := make([]gui.View, 0, len(col)*2)
-		for _, s := range col {
+		for i, s := range col {
+			// A gap above all but the column's first header, so both columns
+			// still start level under the title.
+			if i > 0 {
+				views = append(views, gui.Rectangle(gui.RectangleCfg{
+					Sizing: gui.FillFixed,
+					Height: helpSectionGap,
+				}))
+			}
 			views = append(views, ws.helpHeader(s.title, theme, headStyle))
 			for _, r := range s.rows {
 				views = append(views, ws.helpRow(r.Label, r.Keys, rowStyle))
@@ -293,7 +391,9 @@ func (ws *Workspace) helpAbout(theme gui.Theme, width float32) gui.View {
 		return nil
 	}
 	style := theme.TextStyleSecondary
-	style.Size = theme.SizeTextTiny
+	// Small, not Tiny: the rows above use the mono style at Tiny+1, and the
+	// about box at plain Tiny read as smaller than the table it sits under.
+	style.Size = theme.SizeTextSmall
 	style.Align = gui.TextAlignCenter
 	lines := make([]gui.View, 0, len(ws.cfg.About))
 	for _, ln := range ws.cfg.About {
