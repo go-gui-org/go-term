@@ -7,18 +7,13 @@ import (
 )
 
 // Help-page geometry. The page takes over the content area like the theme
-// browser and flows its sections into as few columns as fit the window: a
-// single 330px column ran ~700px tall once the command registry grew past
-// ~35 entries, which overflows a laptop viewport.
+// browser and flows its sections into two columns, or one when the window is too
+// narrow: a single 330px column ran ~700px tall once the command registry
+// grew past ~35 entries, which overflows a laptop viewport.
 const (
 	helpColW    = 330 // per-column content width, px
 	helpColGap  = 28  // gap between columns, px
 	helpMaxCols = 2
-
-	// helpPageChrome is the vertical space the page spends outside the rows:
-	// page padding plus the header and the footer, subtracted from the
-	// height budget before the rows are measured.
-	helpPageChrome = 90
 
 	// helpHeaderExtra is the per-section cost above one text line: the
 	// header's own padding plus the divider rule.
@@ -28,6 +23,13 @@ const (
 	// estimate — no DrawContext exists at view-build time — deliberately
 	// rounded up so the column choice never under-reports height.
 	helpLineFactor = 1.45
+
+	// helpAboutGap is the vertical space between the shortcut table and the
+	// about box, px.
+	helpAboutGap = 28
+
+	// helpAboutPad is the padding inside the about box, px.
+	helpAboutPad = 8
 )
 
 // helpScrollID keys the scroll state of the page body. Stable across
@@ -168,31 +170,21 @@ func helpPanelWidth(n int) float32 {
 	return float32(n)*helpColW + float32(n-1)*helpColGap
 }
 
-// helpColumns picks the fewest columns whose packed height fits the content
-// area, bounded by what the page is wide enough to show. Returns the column
-// count and the estimated content height, so the caller knows whether the
-// body will scroll.
+// helpColumns picks the widest layout the window can show: two columns by
+// default, one only when the window is too narrow for two. Height does not
+// pick the count — a short window scrolls instead. Returns the column count
+// and the estimated content height, so the caller knows whether the body will
+// scroll.
 func helpColumns(secs []helpSection, ww, wh int, rowH float32) (int, float32) {
-	hBudget := float32(wh) - helpPageChrome
 	wBudget := float32(ww) - 2*browserPad
 
-	// Widest column count the page can show, even if it still overflows
-	// vertically — a too-narrow window falls back to one column and scrolls.
-	// n == 1 always runs — the width guard below only applies from two
-	// columns up — so the loop always assigns both, and seeding these with a
-	// one-column packing would only pack that layout twice.
-	best, bestH := 1, float32(0)
-	for n := 1; n <= helpMaxCols; n++ {
-		if n > 1 && helpPanelWidth(n) > wBudget {
-			break
-		}
-		h := packedHeight(packSections(secs, n), rowH)
-		best, bestH = n, h
-		if h <= hBudget {
-			break // fewest columns that fit: stop widening
-		}
+	// n == 1 always fits: a too-narrow window falls back to one column and
+	// scrolls. The width guard only applies from two columns up.
+	n := helpMaxCols
+	for n > 1 && helpPanelWidth(n) > wBudget {
+		n--
 	}
-	return best, bestH
+	return n, packedHeight(packSections(secs, n), rowH)
 }
 
 // helpView builds the whole shortcuts page. Like the theme browser it takes
@@ -254,7 +246,7 @@ func (ws *Workspace) helpView(w, h float32) gui.View {
 		ws.helpTitle(headStyle),
 		gui.Row(colsRow),
 	}
-	if about := ws.helpAbout(theme); about != nil {
+	if about := ws.helpAbout(theme, helpPanelWidth(cols)); about != nil {
 		block.Content = append(block.Content, about)
 	}
 
@@ -296,7 +288,7 @@ func (ws *Workspace) helpView(w, h float32) gui.View {
 // helpAbout renders the embedder's about lines below the shortcut columns:
 // app name, version, build metadata, centered like the title. Nil when
 // Cfg.About is empty, so the page shows no gap for it.
-func (ws *Workspace) helpAbout(theme gui.Theme) gui.View {
+func (ws *Workspace) helpAbout(theme gui.Theme, width float32) gui.View {
 	if len(ws.cfg.About) == 0 {
 		return nil
 	}
@@ -308,32 +300,36 @@ func (ws *Workspace) helpAbout(theme gui.Theme) gui.View {
 		if ln == "" {
 			continue
 		}
-		// Centered like the title: equal fills on both sides, since
-		// Align alone has nothing to center within.
-		row := tight(gui.FillFit)
-		row.Content = []gui.View{
-			gui.Row(tight(gui.FillFill)),
-			gui.Text(gui.TextCfg{Text: ln, TextStyle: style}),
-			gui.Row(tight(gui.FillFill)),
-		}
-		lines = append(lines, gui.Row(row))
+		lines = append(lines, gui.Text(gui.TextCfg{Text: ln, TextStyle: style}))
 	}
 	if len(lines) == 0 {
 		return nil
 	}
-	body := tight(gui.FillFit)
-	body.Spacing = gui.NoSpacing
-	body.Content = lines
+	// The box shrink-wraps the about text and is centered under the table. A
+	// thin frame replaces the old divider rule. HAlign centers each line within
+	// the widest one, so unequal lines stay centered like the title.
+	box := tight(gui.FitFit)
+	box.HAlign = gui.HAlignCenter
+	box.Padding = gui.NewPadding(helpAboutPad, helpAboutPad, helpAboutPad, helpAboutPad)
+	box.SizeBorder = gui.BorderThin
+	box.ColorBorder = theme.ColorBorder
+	box.Content = lines
 
-	wrap := tight(gui.FillFit)
-	wrap.Spacing = gui.SpacingSmall
+	// Equal fills on both sides center the box across the table width.
+	boxRow := tight(gui.FillFit)
+	boxRow.Content = []gui.View{
+		gui.Row(tight(gui.FillFill)),
+		gui.Column(box),
+		gui.Row(tight(gui.FillFill)),
+	}
+
+	// A fixed spacer above the box opens a gap well beyond the block's normal
+	// row spacing, so the box does not read as one more table row.
+	wrap := tight(gui.FixedFit)
+	wrap.Width = width
 	wrap.Content = []gui.View{
-		gui.Rectangle(gui.RectangleCfg{
-			Sizing: gui.FillFixed,
-			Height: 1.2,
-			Color:  theme.ColorBorder,
-		}),
-		gui.Column(body),
+		gui.Rectangle(gui.RectangleCfg{Sizing: gui.FillFixed, Height: helpAboutGap}),
+		gui.Row(boxRow),
 	}
 	return gui.Column(wrap)
 }
