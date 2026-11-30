@@ -128,6 +128,9 @@ type Workspace struct {
 
 	commands    []gui.Command // metadata source for the help page
 	helpVisible bool
+	// aboutCopied shows the help page's copy button as a checkmark right
+	// after a click. Main thread only.
+	aboutCopied bool
 
 	// browser is the full-window theme browser's state. Zero value is
 	// "closed"; see themebrowser.go.
