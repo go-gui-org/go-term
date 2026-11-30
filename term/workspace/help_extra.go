@@ -33,6 +33,7 @@ func (ws *Workspace) helpMouseRows() []term.ShortcutInfo {
 		// Cmd and Ctrl both open a link (widget_mouse.go onMouseUp).
 		{Label: "Open link", Keys: "Cmd/Ctrl+click"},
 		{Label: "Resize panes", Keys: "Drag divider"},
+		{Label: "Reorder tabs", Keys: "Drag tab"},
 	}
 	if ws.cfg.opts.middleClickPaste {
 		rows = append(rows, term.ShortcutInfo{Label: "Paste", Keys: "Middle click"})

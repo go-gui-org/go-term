@@ -713,19 +713,47 @@ func (ws *Workspace) closeTab() {
 	ws.closeTabAt(ws.activeTab)
 }
 
+// moveTab moves the tab at index from to index to, shifting the tabs between
+// by one. activeTab keeps pointing at the same *tab, whichever tab moved.
+// Reports whether the order changed.
+func (ws *Workspace) moveTab(from, to int) bool {
+	n := len(ws.tabs)
+	if from == to || from < 0 || to < 0 || from >= n || to >= n {
+		return false
+	}
+	// Remember the active tab by pointer: its index shifts when it is the
+	// moved tab or sits between from and to.
+	var active *tab
+	if ws.activeTab >= 0 && ws.activeTab < n {
+		active = ws.tabs[ws.activeTab]
+	}
+	moved := ws.tabs[from]
+	// Rotate in place: no allocation.
+	if from < to {
+		copy(ws.tabs[from:to], ws.tabs[from+1:to+1])
+	} else {
+		copy(ws.tabs[to+1:from+1], ws.tabs[to:from])
+	}
+	ws.tabs[to] = moved
+	if active != nil {
+		for i, t := range ws.tabs {
+			if t == active {
+				ws.activeTab = i
+				break
+			}
+		}
+	}
+	ws.refresh()
+	return true
+}
+
 // moveTabLeft swaps the active tab with the one to its left.
 // No-op when the active tab is already the first tab.
 func (ws *Workspace) moveTabLeft() {
 	if ws.takeoverVisible() {
 		return
 	}
-	if ws.activeTab <= 0 || len(ws.tabs) < 2 {
-		return
-	}
-	ws.tabs[ws.activeTab], ws.tabs[ws.activeTab-1] =
-		ws.tabs[ws.activeTab-1], ws.tabs[ws.activeTab]
-	ws.activeTab--
-	ws.refresh()
+	ws.moveTab(ws.activeTab, ws.activeTab-1)
 }
 
 // moveTabRight swaps the active tab with the one to its right.
@@ -734,13 +762,7 @@ func (ws *Workspace) moveTabRight() {
 	if ws.takeoverVisible() {
 		return
 	}
-	if ws.activeTab < 0 || ws.activeTab >= len(ws.tabs)-1 || len(ws.tabs) < 2 {
-		return
-	}
-	ws.tabs[ws.activeTab], ws.tabs[ws.activeTab+1] =
-		ws.tabs[ws.activeTab+1], ws.tabs[ws.activeTab]
-	ws.activeTab++
-	ws.refresh()
+	ws.moveTab(ws.activeTab, ws.activeTab+1)
 }
 
 // nextTab switches to the next tab (wraps around).

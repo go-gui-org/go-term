@@ -8,6 +8,9 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Drag a tab left or right to reorder tabs. The tab follows the pointer and the
+  others slide aside to open a gap. A click without movement still selects the
+  tab.
 - Drag a split divider with the mouse to resize panes. The pointer shows a
   resize cursor over the divider. The grab area is 6px wide, centered on the 1px
   line.
@@ -19,23 +22,22 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- `workspace.Cfg.About` lists the lines shown below the shortcut columns on
-  the help page (app name, version, ...). Empty (default) shows nothing.
-  Falcon passes its app name, version, build date and commit there. (#337)
+- `workspace.Cfg.About` lists the lines shown below the shortcut columns on the
+  help page (app name, version, ...). Empty (default) shows nothing. Falcon
+  passes its app name, version, build date and commit there. (#337)
 
 ### Changed
 
 - The keyboard-shortcut help is now a full-window page instead of a floating
   overlay. It takes over the content area like the theme browser: panes leave
   the tree (no redraws, no PTY resizes), with the sections in one or two
-  side-by-side columns under a centered title. While it or the theme browser
-  is up, structural tab/pane commands no-op and the tab bar is hidden; Esc
-  and the toggle close the page. (#336)
+  side-by-side columns under a centered title. While it or the theme browser is
+  up, structural tab/pane commands no-op and the tab bar is hidden; Esc and the
+  toggle close the page. (#336)
 - Falcon's About dialog is gone; the app name, version, build date and commit
-  now render as centered lines below the shortcut columns on the help page,
-  so there is one place for version info instead of two. (#337)
-- Bumped go-gui v0.99.1 → v0.100.1 and go-glyph v1.29.2 → v1.30.0
-  (#334, #335).
+  now render as centered lines below the shortcut columns on the help page, so
+  there is one place for version info instead of two. (#337)
+- Bumped go-gui v0.99.1 → v0.100.1 and go-glyph v1.29.2 → v1.30.0 (#334, #335).
 
 ### Fixed
 

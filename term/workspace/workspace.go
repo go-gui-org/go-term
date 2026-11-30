@@ -124,6 +124,16 @@ type Workspace struct {
 
 	tabs      []*tab
 	activeTab int
+	// tabMids holds each tab button's horizontal midpoint in window
+	// coordinates, filled by the tab bar's AmendLayout after every layout. The
+	// tab drag reads it to pick a drop slot. Reused across frames (no per-frame
+	// allocation). Main thread only. Stale for one event after a reorder or
+	// close; readers check len against len(tabs).
+	tabMids []float32
+	// tabBarX/tabBarW are the bar's window-absolute span, from the same hook.
+	tabBarX, tabBarW float32
+	// tabDrag is the reorder in progress, nil otherwise. See tabDragState.
+	tabDrag   *tabDragState
 	nextTabID int
 
 	commands    []gui.Command // metadata source for the help page
@@ -835,7 +845,21 @@ func (ws *Workspace) tabBarView() gui.View {
 			}))
 		}
 		isActive := i == ws.activeTab
+		if ws.dragging(tab) {
+			// Empty slot; the tab itself floats under the pointer.
+			buttons = append(buttons, ws.tabGap(tab))
+			continue
+		}
 		buttons = append(buttons, ws.tabButton(theme, tab, isActive, i))
+	}
+	if ws.tabDrag != nil && ws.tabDrag.started {
+		for i, tab := range ws.tabs {
+			if tab == ws.tabDrag.t {
+				// Last child, so tab buttons keep their even indexes.
+				buttons = append(buttons, ws.tabDragCopy(theme, i))
+				break
+			}
+		}
 	}
 	bar := tight(gui.FillFit)
 	bar.Padding = gui.NewPadding(0, tabBarPad, 0, tabBarPad)
@@ -844,6 +868,7 @@ func (ws *Workspace) tabBarView() gui.View {
 	bar.Spacing = gui.SpacingPx(tabSeparatorGap)
 	bar.Color = theme.ColorPanel
 	bar.Content = buttons
+	bar.AmendLayout = ws.recordTabMids
 	return gui.Row(bar)
 }
 
@@ -919,9 +944,10 @@ func (ws *Workspace) tabButton(theme gui.Theme, tab *tab, isActive bool, idx int
 	outer := tight(gui.FillFit)
 	outer.Color = bg
 	outer.VAlign = gui.VAlignMiddle
-	outer.OnClick = func(ctx gui.EventCtx) {
-		ws.activateTab(idx)
-	}
+	// Stable per-tab ID: the drag's layout transition matches shapes by ID to
+	// slide each tab from its old slot to its new one.
+	outer.ID = tab.id + "-tab"
+	outer.OnClick = ws.tabPress(tab)
 	// Hovering anywhere on an inactive tab reveals a muted "×" — the title
 	// text color at reduced opacity, so it stays legible against the panel.
 	// The child closeBtn's own OnHover (above) takes over when the pointer
