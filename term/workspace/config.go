@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	glyph "github.com/go-gui-org/go-glyph"
 	"github.com/go-gui-org/go-gui/gui"
 	"github.com/go-gui-org/go-term/term"
 )
@@ -46,6 +47,11 @@ type workspaceConfig struct {
 	notifyAfter time.Duration
 
 	middleClickPaste bool // [general] middle-click-paste
+
+	// disableLigatures is [font] disable-ligatures. No "has" flag: false is
+	// the default (ligatures on), and a reload recomputes from the pristine
+	// base, so a removed key reverts without one.
+	disableLigatures bool
 
 	// Cursor appearance. cursorStyle/cursorBlink are the pane's starting
 	// cursor (and what `reset` restores); cursorLock drops the child's
@@ -181,9 +187,29 @@ func (c *workspaceConfig) setFont(key, val string) error {
 			return fmt.Errorf("font size %v: out of range", n)
 		}
 		c.fontSize, c.hasFontSize = float32(n), true
+	case "disable-ligatures":
+		b, ok := parseConfigBool(val)
+		if !ok {
+			return fmt.Errorf("disable-ligatures %q: want true|false", val)
+		}
+		c.disableLigatures = b
 	}
 	return nil
 }
+
+// noLigatures is the shaping-feature set that turns off programming
+// ligatures. It matches what Ghostty and kitty disable. calt matters most:
+// Fira Code and JetBrains Mono ship their -> != === forms as contextual
+// alternates, not as liga. It is one shared pointer so that comparing two
+// gui.TextStyle values (which compares Features by address) stays stable
+// across config reloads; a fresh pointer per reload would look like a style
+// change and reset every pane's font zoom.
+var noLigatures = &glyph.FontFeatures{OpenTypeFeatures: []glyph.FontFeature{
+	{Tag: "liga", Value: 0},
+	{Tag: "calt", Value: 0},
+	{Tag: "clig", Value: 0},
+	{Tag: "dlig", Value: 0},
+}}
 
 // setGeneral applies one key from the [general] section. Same error contract
 // as setFont.
@@ -562,6 +588,9 @@ func applySettings(base Cfg, fc workspaceConfig, keys term.KeyMap) Cfg {
 	}
 	if fc.hasFontSize {
 		out.TextStyle.Size = fc.fontSize
+	}
+	if fc.disableLigatures {
+		out.TextStyle.Features = noLigatures
 	}
 	out.opts = termOpts{keys: keys}
 	if fc.hasScrollback {

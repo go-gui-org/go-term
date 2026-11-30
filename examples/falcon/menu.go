@@ -188,6 +188,9 @@ const configStub = `# go-term configuration.
 # family = Menlo
 # size   = 14
 
+# Turn off ligatures (-> != === drawn as one glyph) even when the font has them.
+# disable-ligatures = off
+
 [general]
 
 # Color theme, by display name (case-insensitive). Cmd+Shift+T lists them.
