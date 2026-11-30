@@ -243,3 +243,29 @@ func TestResizeActivePane_AtBoundNoMutation(t *testing.T) {
 		t.Errorf("Ratio mutated at bound: %v, want %v", root.Ratio, maxRatio)
 	}
 }
+
+func TestDragRatio(t *testing.T) {
+	nan := float32(math.NaN())
+	for _, tc := range []struct {
+		name                     string
+		cur, first, avail, delta float32
+		want                     float32
+	}{
+		{"proportional", 0.5, 500, 1000, 100, 0.6},
+		{"negative", 0.5, 500, 1000, -200, 0.3},
+		{"clamp high", 0.5, 500, 1000, 5000, maxRatio},
+		{"clamp low", 0.5, 500, 1000, -5000, minRatio},
+		{"zero avail", 0.4, 0, 0, 10, 0.4},
+		{"nan delta", 0.4, 500, 1000, nan, 0.4},
+		{"nan first", 0.4, nan, 1000, 10, 0.4},
+		{"inf avail", 0.4, 500, float32(math.Inf(1)), 10, 0.4},
+		// Rendered size 40 (floor) while stored ratio is 0.01: the divider
+		// must track from 40px, so +100px lands at 140/1000, no dead zone.
+		{"floor no dead zone", 0.01, 40, 1000, 100, 0.14},
+	} {
+		got := dragRatio(tc.cur, tc.first, tc.avail, tc.delta)
+		if math.Abs(float64(got-tc.want)) > 1e-5 {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

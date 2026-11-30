@@ -997,6 +997,7 @@ func (ws *Workspace) splitView(node *splitNode, tab *tab, boxW, boxH float32) gu
 			border := tight(gui.FixedFill)
 			border.Width = borderPx
 			border.Color = dividerColor(tab)
+			border.Content = []gui.View{ws.dividerStrip(node, true, boxH, firstW, avail)}
 			secondC := tight(gui.FillFill)
 			secondC.Content = []gui.View{second}
 
@@ -1015,6 +1016,7 @@ func (ws *Workspace) splitView(node *splitNode, tab *tab, boxW, boxH float32) gu
 		border := tight(gui.FillFixed)
 		border.Height = borderPx
 		border.Color = dividerColor(tab)
+		border.Content = []gui.View{ws.dividerStrip(node, false, boxW, firstH, avail)}
 		secondC := tight(gui.FillFill)
 		secondC.Content = []gui.View{second}
 
