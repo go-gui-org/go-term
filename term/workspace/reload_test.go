@@ -245,3 +245,26 @@ cursor-lock  = true
 			ws.cfg.opts.cursorStyle, ws.cfg.opts.cursorBlink, ws.cfg.opts.cursorLocked)
 	}
 }
+
+// disable-ligatures lands on the effective TextStyle, survives a no-op reload
+// as an equal style (so applyTermSettings skips SetTextStyle and keeps font
+// zoom), and a removed key reverts to the base.
+func TestReload_DisableLigatures(t *testing.T) {
+	ws, path := newConfiguredWorkspace(t, "[font]\ndisable-ligatures = on\n")
+	if ws.cfg.TextStyle.Features != noLigatures {
+		t.Fatalf("Features = %v, want noLigatures", ws.cfg.TextStyle.Features)
+	}
+	if ws.cfg.TextStyle.Family != "Menlo" {
+		t.Errorf("family = %q, want the base Menlo kept", ws.cfg.TextStyle.Family)
+	}
+	prev := ws.cfg
+	ws.loadAndApplyConfig()
+	if prev.TextStyle != ws.cfg.TextStyle {
+		t.Error("unchanged reload changed TextStyle; panes would reset zoom")
+	}
+	writeConfig(t, path, "[font]\n")
+	ws.loadAndApplyConfig()
+	if ws.cfg.TextStyle.Features != nil {
+		t.Errorf("Features = %v, want nil after the key is removed", ws.cfg.TextStyle.Features)
+	}
+}

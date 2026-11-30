@@ -1017,3 +1017,60 @@ cursor-lock  = true
 			bare.opts.cursorStyle, bare.opts.cursorBlink, bare.opts.cursorLocked)
 	}
 }
+
+func TestSetFont_DisableLigatures(t *testing.T) {
+	cases := []struct {
+		val     string
+		want    bool
+		wantErr bool
+	}{
+		{"on", true, false},
+		{"off", false, false},
+		{"yes", true, false},
+		{"garbage", false, true},
+	}
+	for _, tc := range cases {
+		var c workspaceConfig
+		err := c.setFont("disable-ligatures", tc.val)
+		if (err != nil) != tc.wantErr {
+			t.Errorf("%q: err = %v, wantErr %v", tc.val, err, tc.wantErr)
+		}
+		// A bad value must leave the default (ligatures on) in place.
+		if c.disableLigatures != tc.want {
+			t.Errorf("%q: disableLigatures = %v, want %v",
+				tc.val, c.disableLigatures, tc.want)
+		}
+	}
+}
+
+// The flag rides on the effective TextStyle as one shared Features pointer,
+// and a reload without it falls back to the embedder's base (nil).
+func TestApplySettings_DisableLigatures(t *testing.T) {
+	base := Cfg{Themes: testThemes(t)}
+	on := applySettings(base, workspaceConfig{disableLigatures: true}, nil)
+	if on.TextStyle.Features != noLigatures {
+		t.Errorf("Features = %v, want noLigatures", on.TextStyle.Features)
+	}
+	again := applySettings(base, workspaceConfig{disableLigatures: true}, nil)
+	if on.TextStyle != again.TextStyle {
+		t.Error("TextStyle differs across reloads; zoom would reset")
+	}
+	off := applySettings(base, workspaceConfig{}, nil)
+	if off.TextStyle.Features != nil {
+		t.Errorf("Features = %v, want nil once the key is gone", off.TextStyle.Features)
+	}
+}
+
+// noLigatures must switch off calt: Fira Code and JetBrains Mono draw their
+// code ligatures there, not in liga.
+func TestNoLigatures_Tags(t *testing.T) {
+	got := map[string]int{}
+	for _, f := range noLigatures.OpenTypeFeatures {
+		got[f.Tag] = f.Value
+	}
+	for _, tag := range []string{"liga", "calt", "clig", "dlig"} {
+		if v, ok := got[tag]; !ok || v != 0 {
+			t.Errorf("tag %q = %d (present %v), want 0", tag, v, ok)
+		}
+	}
+}

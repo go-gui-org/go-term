@@ -11,8 +11,16 @@ import "github.com/go-gui-org/go-gui/gui"
 // too, so no caller has to re-derive the limits.
 func (t *Term) style() gui.TextStyle {
 	ts := t.cfg.TextStyle
+	// Features (e.g. ligatures off) must not defeat the theme fallback: a
+	// config with only that key leaves family and size unset, so judge
+	// "unset" without Features, then carry them onto the fallback style.
+	feats := ts.Features
+	ts.Features = nil
 	if ts == (gui.TextStyle{}) {
 		ts = gui.CurrentTheme().TextStyleCodeSmall
+	}
+	if feats != nil {
+		ts.Features = feats
 	}
 	if t.fontSize > 0 {
 		ts.Size = t.fontSize

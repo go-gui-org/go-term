@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	glyph "github.com/go-gui-org/go-glyph"
 	"github.com/go-gui-org/go-gui/gui"
 )
 
@@ -420,5 +421,20 @@ func TestSetCursor_IdempotentSettersDoNotBump(t *testing.T) {
 	tm.SetCursorBlink(true)
 	if got := tm.drawVersion.Load(); got != before {
 		t.Errorf("drawVersion moved %d → %d on a no-op set", before, got)
+	}
+}
+
+// A config with only Features set (e.g. ligatures off, no family or size)
+// must keep the theme font and carry the Features onto it.
+func TestStyle_FeaturesOnlyKeepsThemeFont(t *testing.T) {
+	feats := &glyph.FontFeatures{OpenTypeFeatures: []glyph.FontFeature{{Tag: "calt"}}}
+	tm := newSettingsTerm(Cfg{TextStyle: gui.TextStyle{Features: feats}})
+	got := tm.style()
+	want := gui.CurrentTheme().TextStyleCodeSmall
+	if got.Family != want.Family || got.Size != want.Size {
+		t.Errorf("style = %+v, want theme font %+v", got, want)
+	}
+	if got.Features != feats {
+		t.Errorf("Features = %v, want the configured set", got.Features)
 	}
 }
