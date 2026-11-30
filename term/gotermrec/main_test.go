@@ -418,8 +418,10 @@ func outputInputOnly(frames []recfmt.Frame) []recfmt.Frame {
 
 // Export then import-cast must preserve the output and input bytes exactly;
 // the resize frame is lost on the export leg (documented above), so only
-// header geometry and output/input frames are compared. Deltas on both sides
-// are sub-millisecond wall-clock gaps, hence the 1ms tolerance.
+// header geometry and output/input frames are compared. Deltas are not
+// compared: import-cast does not reproduce cast timing (recfmt stamps the
+// wall-clock gap at write time, see CHANGELOG 0.19.0), so both sides hold
+// unrelated scheduler noise. A bound on them flaked on windows-test (#342).
 func TestImportCast_RoundTrip(t *testing.T) {
 	src := recording(t)
 	dir := t.TempDir()
@@ -456,9 +458,6 @@ func TestImportCast_RoundTrip(t *testing.T) {
 		}
 		if string(got[i].Data) != string(want[i].Data) {
 			t.Errorf("frame %d data = %q, want %q", i, got[i].Data, want[i].Data)
-		}
-		if d := want[i].Delta - got[i].Delta; d < -time.Millisecond || d > time.Millisecond {
-			t.Errorf("frame %d delta = %s, want within 1ms of %s", i, got[i].Delta, want[i].Delta)
 		}
 	}
 }
