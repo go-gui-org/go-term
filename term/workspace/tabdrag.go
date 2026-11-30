@@ -86,6 +86,10 @@ func (ws *Workspace) tabDragCopy(theme gui.Theme, idx int) gui.View {
 	cfg := tight(gui.FixedFit)
 	cfg.Width = ws.tabDrag.width
 	cfg.Float = true
+	// The tab inside carries the same shape ID as the gap, so the layout
+	// transition would otherwise slide the copy from the gap's old slot toward
+	// the pointer. Snap it: it must track the pointer exactly.
+	cfg.AnimSnap = gui.AnimSnapAll
 	cfg.FloatAnchor, cfg.FloatTieOff = gui.FloatTopLeft, gui.FloatTopLeft
 	cfg.FloatOffsetX = ws.dragCopyX()
 	cfg.Content = []gui.View{ws.tabButton(theme, ws.tabDrag.t, true, idx)}
@@ -145,13 +149,23 @@ func (ws *Workspace) tabPress(t *tab) func(gui.EventCtx) {
 				}
 			},
 			MouseUp: func(m gui.EventCtx) {
-				ws.tabDrag = nil
+				ws.endTabDrag()
 				m.Window.MouseUnlock()
-				ws.refresh() // drop the copy, fill the gap
 			},
+			// Capture revoked with no release (focus loss, system modal):
+			// MouseUp never comes, and the gap and copy would stay on screen.
+			// The window unlocks itself; only the drag state needs clearing.
+			Cancel: func(*gui.Window) { ws.endTabDrag() },
 		})
 		ctx.Consume()
 	}
+}
+
+// endTabDrag clears the drag state and rebuilds the bar: the copy goes away
+// and the gap fills with the tab.
+func (ws *Workspace) endTabDrag() {
+	ws.tabDrag = nil
+	ws.refresh()
 }
 
 // dragTab moves tab t toward pointer position x (window coordinates). startX
@@ -159,6 +173,11 @@ func (ws *Workspace) tabPress(t *tab) func(gui.EventCtx) {
 // threshold, so a wobble back to the start does not stop the drag. Reports
 // whether the order changed.
 func (ws *Workspace) dragTab(t *tab, startX, x float32, started *bool) bool {
+	// Help or the theme browser can open mid-drag (Cmd+/ is global). The bar
+	// is hidden then, so reordering behind it would surprise.
+	if ws.takeoverVisible() {
+		return false
+	}
 	if !*started {
 		d := x - startX
 		if d < 0 {
