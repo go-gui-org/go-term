@@ -8,6 +8,9 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Drag a split divider with the mouse to resize panes. The pointer shows a
+  resize cursor over the divider. The grab area is 6px wide, centered on the 1px
+  line.
 - `[font] disable-ligatures = on` turns off font ligatures (`liga`, `calt`,
   `clig`, `dlig`). Default is off, so ligatures stay on. Needs go-glyph with
   OpenType feature shaping.

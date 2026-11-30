@@ -22,6 +22,11 @@ const (
 	// minPanePx is the pixel floor below which a pane is not allowed to
 	// shrink during ratio-based layout.
 	minPanePx = float32(40)
+	// dividerHitPx is the grab width of a split divider. The visible divider
+	// is 1px, too thin to hit. Widening it in flow would steal pane pixels
+	// and change the look, so splitView floats an invisible strip of this
+	// size over it instead (see dividerStrip).
+	dividerHitPx = float32(6)
 )
 
 // resizeDir is a keyboard resize direction.
@@ -73,6 +78,23 @@ func (ws *Workspace) resizeActivePane(dir resizeDir) {
 	}
 	node.Ratio = next
 	ws.refresh()
+}
+
+// dragRatio returns the split ratio after the divider moves delta pixels. It
+// is based on firstPx, the first child's rendered size (after the ratioSplit
+// floor), not on the stored ratio: when the floor is active the stored ratio
+// is off from what is on screen, and using it would leave a dead zone where
+// the pointer moves and the divider does not. A non-positive avail or a
+// non-finite input returns cur unchanged.
+func dragRatio(cur, firstPx, avail, delta float32) float32 {
+	if avail <= 0 || !finite(firstPx) || !finite(avail) || !finite(delta) {
+		return cur
+	}
+	return clampRatio((firstPx + delta) / avail)
+}
+
+func finite(f float32) bool {
+	return !math.IsNaN(float64(f)) && !math.IsInf(float64(f), 0)
 }
 
 // findResizeSplit returns the split node closest to leafID (deepest ancestor)
