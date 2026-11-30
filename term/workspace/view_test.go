@@ -8,6 +8,7 @@ package workspace
 
 import (
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/go-gui-org/go-gui/gui"
@@ -319,5 +320,36 @@ func TestView_ThemeBrowserNonFiniteDimensions(t *testing.T) {
 		if v := ws.themeBrowserView(d, d); v == nil {
 			t.Errorf("themeBrowserView(%v, %v) produced an empty view", d, d)
 		}
+	}
+}
+
+// TestAboutText_JoinsNonEmptyLines pins the clipboard payload of the About
+// box's copy button: non-empty lines, newline separated, no trailing newline.
+func TestAboutText_JoinsNonEmptyLines(t *testing.T) {
+	ws := &Workspace{}
+	ws.cfg.About = []string{"App", "", "v1.2.3", "abc123"}
+	if got, want := ws.aboutText(), "App\nv1.2.3\nabc123"; got != want {
+		t.Errorf("aboutText = %q, want %q", got, want)
+	}
+}
+
+// TestAboutCopyGlyph pins the button faces: icon at rest, check after a copy.
+func TestAboutCopyGlyph(t *testing.T) {
+	if got := aboutCopyGlyph(false); got != "⧉" {
+		t.Errorf("rest glyph = %q", got)
+	}
+	if got := aboutCopyGlyph(true); got != "✓" {
+		t.Errorf("copied glyph = %q", got)
+	}
+}
+
+// TestHelpAboutDisplayLines pins the padding that makes room for the copy
+// button: empties dropped, only the longest line padded, both sides equal.
+func TestHelpAboutDisplayLines(t *testing.T) {
+	pad := strings.Repeat(" ", helpAboutCopySpaces)
+	got := helpAboutDisplayLines([]string{"Falcon v0.20.0", "", "abc"})
+	want := []string{pad + "Falcon v0.20.0" + pad, "abc"}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }

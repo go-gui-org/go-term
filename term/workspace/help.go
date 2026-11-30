@@ -1,6 +1,10 @@
 package workspace
 
 import (
+	"strings"
+	"time"
+	"unicode/utf8"
+
 	glyph "github.com/go-gui-org/go-glyph"
 	"github.com/go-gui-org/go-gui/gui"
 	"github.com/go-gui-org/go-term/term"
@@ -35,6 +39,18 @@ const (
 
 	// helpAboutPad is the padding inside the about box, px.
 	helpAboutPad = 8
+
+	// helpAboutCopyInsetY is the gap between the copy button and the box top
+	// edge, px.
+	helpAboutCopyInsetY = 7
+
+	// helpAboutCopyInsetX is the horizontal gap to the right edge, px. Smaller
+	// than the vertical gap: the padded line already leaves room on that side.
+	helpAboutCopyInsetX = 5
+
+	// helpAboutCopySpaces is how many no-break spaces go on each side of the
+	// longest about line, widening the box so the copy button clears the text.
+	helpAboutCopySpaces = 3
 )
 
 // helpScrollID keys the scroll state of the page body. Stable across
@@ -395,16 +411,33 @@ func (ws *Workspace) helpAbout(theme gui.Theme, width float32) gui.View {
 	// about box at plain Tiny read as smaller than the table it sits under.
 	style.Size = theme.SizeTextSmall
 	style.Align = gui.TextAlignCenter
-	lines := make([]gui.View, 0, len(ws.cfg.About))
-	for _, ln := range ws.cfg.About {
-		if ln == "" {
-			continue
-		}
+	lines := make([]gui.View, 0, len(ws.cfg.About)+1)
+	for _, ln := range helpAboutDisplayLines(ws.cfg.About) {
 		lines = append(lines, gui.Text(gui.TextCfg{Text: ln, TextStyle: style}))
 	}
 	if len(lines) == 0 {
 		return nil
 	}
+	// Copy button: a floating text label pinned to the box's top-right corner.
+	// A float takes no layout space, so the centered lines do not shift. Handy
+	// for pasting version info into a bug report.
+	copyStyle := theme.TextStyleSecondary
+	copyStyle.Size = theme.SizeTextTiny
+	btn := tight(gui.FitFit)
+	btn.Float = true
+	btn.FloatAnchor = gui.FloatTopRight
+	btn.FloatTieOff = gui.FloatTopRight
+	btn.FloatOffsetX = -helpAboutCopyInsetX
+	btn.FloatOffsetY = helpAboutCopyInsetY
+	btn.FloatZIndex = 998
+	btn.Content = []gui.View{
+		gui.Text(gui.TextCfg{Text: aboutCopyGlyph(ws.aboutCopied), TextStyle: copyStyle}),
+	}
+	btn.OnClick = func(ctx gui.EventCtx) {
+		ws.copyAbout()
+		ctx.Consume()
+	}
+	lines = append(lines, gui.Column(btn))
 	// The box shrink-wraps the about text and is centered under the table. A
 	// thin frame replaces the old divider rule. HAlign centers each line within
 	// the widest one, so unequal lines stay centered like the title.
@@ -432,6 +465,79 @@ func (ws *Workspace) helpAbout(theme gui.Theme, width float32) gui.View {
 		gui.Row(boxRow),
 	}
 	return gui.Column(wrap)
+}
+
+// helpAboutDisplayLines drops empty lines and pads the longest ones with
+// no-break spaces on both sides. The box shrink-wraps its widest line, so the
+// padding makes room at the right edge for the floating copy button; padding
+// both sides keeps the line centered. No-break spaces survive any trimming or
+// wrapping the text widget might do. Length is counted in runes, which only
+// approximates width in a proportional font, but a near-tie is harmless.
+func helpAboutDisplayLines(about []string) []string {
+	out := make([]string, 0, len(about))
+	longest := 0
+	for _, ln := range about {
+		if ln == "" {
+			continue
+		}
+		out = append(out, ln)
+		longest = max(longest, utf8.RuneCountInString(ln))
+	}
+	pad := strings.Repeat("\u00a0", helpAboutCopySpaces)
+	for i, ln := range out {
+		if utf8.RuneCountInString(ln) == longest {
+			out[i] = pad + ln + pad
+		}
+	}
+	return out
+}
+
+// aboutText joins the non-empty about lines, one per line, for the clipboard.
+func (ws *Workspace) aboutText() string {
+	var b strings.Builder
+	for _, ln := range ws.cfg.About {
+		if ln == "" {
+			continue
+		}
+		if b.Len() > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(ln)
+	}
+	return b.String()
+}
+
+// aboutCopyGlyph is the copy button's face: a copy icon, or a checkmark for
+// a moment after a click so the user sees the copy happened.
+func aboutCopyGlyph(copied bool) string {
+	if copied {
+		return "✓"
+	}
+	return "⧉"
+}
+
+// aboutCopiedFor is how long the checkmark shows after a copy.
+const aboutCopiedFor = 1500 * time.Millisecond
+
+// copyAbout puts the about text on the system clipboard and flips the button
+// to a checkmark. A timer flips it back; the timer fires off the main thread,
+// so the state change goes through QueueCommand like every other gui touch.
+func (ws *Workspace) copyAbout() {
+	txt := ws.aboutText()
+	if txt == "" {
+		return
+	}
+	ws.w.SetClipboard(txt)
+	ws.aboutCopied = true
+	ws.refresh()
+	// Restart-safe: a second click while the check shows just schedules a
+	// second reset; the earlier one reverts a little early, which is harmless.
+	time.AfterFunc(aboutCopiedFor, func() {
+		ws.w.QueueCommand(func(*gui.Window) {
+			ws.aboutCopied = false
+			ws.refresh()
+		})
+	})
 }
 
 // helpFooter is the key-hint strip. The toggle chord is read from the live
