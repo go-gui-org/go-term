@@ -111,8 +111,6 @@ func (ws *Workspace) helpSections() []helpSection {
 		{title: "Workspace", rows: wsRows},
 		{title: "Terminal", rows: termRows, opensColumn: true},
 		{title: "Mouse", rows: ws.helpMouseRows()},
-		{title: "Lists and search", rows: ws.helpOverlayRows()},
-		{title: "Palette only", rows: ws.helpPaletteOnlyRows()},
 		{title: "Session", rows: ws.helpSessionRows()},
 	}
 	// An empty section would print a header over nothing.

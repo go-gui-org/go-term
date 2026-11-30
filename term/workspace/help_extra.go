@@ -39,59 +39,6 @@ func (ws *Workspace) helpMouseRows() []term.ShortcutInfo {
 	return rows
 }
 
-// commandKeys returns the chord of the command with the given ID, or "" when
-// it is unknown or unbound. Reading the live table means a rebound key shows
-// its real chord, the same rule the footer follows for the toggle.
-func (ws *Workspace) commandKeys(id string) string {
-	for _, cmd := range ws.commands {
-		if cmd.ID == id && cmd.Shortcut.IsSet() {
-			return cmd.Shortcut.String()
-		}
-	}
-	return ""
-}
-
-// helpOverlayRows lists the keys that act only while the command palette or
-// theme browser is open (or the search bar, for Esc). The list keys come from
-// the command table so a rebinding shows; a row whose key is unbound is
-// dropped rather than shown blank.
-func (ws *Workspace) helpOverlayRows() []term.ShortcutInfo {
-	var rows []term.ShortcutInfo
-	add := func(label string, ids ...string) {
-		keys := make([]string, 0, len(ids))
-		for _, id := range ids {
-			if k := ws.commandKeys(id); k != "" {
-				keys = append(keys, k)
-			}
-		}
-		if len(keys) > 0 {
-			rows = append(rows, term.ShortcutInfo{Label: label, Keys: strings.Join(keys, " / ")})
-		}
-	}
-	add("Move selection", "workspace.overlayUp", "workspace.overlayDown")
-	add("Page through list", "workspace.overlayPageUp", "workspace.overlayPageDown")
-	add("Choose", "workspace.overlayConfirm")
-	add("Close palette, themes, help", "workspace.dismissOverlay")
-	// Esc in the search bar is text editing inside term, not a binding, so it
-	// has no table to read from.
-	rows = append(rows, term.ShortcutInfo{Label: "Close search bar", Keys: "Esc"})
-	return rows
-}
-
-// helpPaletteOnlyRows lists the labeled commands that have no chord, so a
-// reader learns they exist. Embedder commands ride the same table and show up
-// here too. Keys is empty on purpose: the row is "reachable by name only".
-func (ws *Workspace) helpPaletteOnlyRows() []term.ShortcutInfo {
-	var rows []term.ShortcutInfo
-	for _, cmd := range ws.commands {
-		if cmd.Label == "" || cmd.Shortcut.IsSet() {
-			continue
-		}
-		rows = append(rows, term.ShortcutInfo{Label: cmd.Label})
-	}
-	return rows
-}
-
 // helpSessionRows reports live state: what a bug report needs, and the
 // pointer to the config file a reader wants after seeing a chord they dislike.
 func (ws *Workspace) helpSessionRows() []term.ShortcutInfo {

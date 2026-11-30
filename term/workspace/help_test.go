@@ -238,15 +238,6 @@ func TestHelpMouseRows(t *testing.T) {
 	}
 }
 
-// Palette-only lists labeled commands with no chord and nothing else.
-func TestHelpPaletteOnlyRows(t *testing.T) {
-	ws := &Workspace{}
-	ws.commands = nil
-	if rows := ws.helpPaletteOnlyRows(); len(rows) != 0 {
-		t.Fatalf("empty table gave %d rows", len(rows))
-	}
-}
-
 // tildePath shortens only paths inside home.
 func TestTildePath(t *testing.T) {
 	home := t.TempDir()
