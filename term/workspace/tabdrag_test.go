@@ -50,10 +50,23 @@ func idsOf(ws *Workspace) string {
 	return s
 }
 
+// replaceTabs swaps the workspace's shell-backed tabs for bare fixture tabs.
+// The shells are closed first: Close only reaches tabs still in ws.tabs, so
+// dropping them unclosed would leak a process per test.
+func replaceTabs(ws *Workspace, ids ...string) {
+	for _, tb := range ws.tabs {
+		tb.closeAll()
+	}
+	ws.tabs = ws.tabs[:0]
+	for _, id := range ids {
+		ws.tabs = append(ws.tabs, &tab{id: id})
+	}
+}
+
 func TestMoveTab(t *testing.T) {
 	mk := func(active int) *Workspace {
 		ws := newLiveWorkspace(t)
-		ws.tabs = []*tab{{id: "a"}, {id: "b"}, {id: "c"}, {id: "d"}}
+		replaceTabs(ws, "a", "b", "c", "d")
 		ws.activeTab = active
 		return ws
 	}
@@ -86,7 +99,7 @@ func TestMoveTab(t *testing.T) {
 
 func TestDragTab(t *testing.T) {
 	ws := newLiveWorkspace(t)
-	ws.tabs = []*tab{{id: "a"}, {id: "b"}, {id: "c"}}
+	replaceTabs(ws, "a", "b", "c")
 	ws.activeTab = 0
 	a := ws.tabs[0]
 	mids := []float32{50, 150, 250}
@@ -204,5 +217,39 @@ func TestTabBar_DragGapAndCopy(t *testing.T) {
 	ws.recordTabMids(gui.EventCtx{Layout: &layout, Window: ws.w})
 	if len(ws.tabMids) != 3 {
 		t.Errorf("mids = %v, want 3 (float skipped)", ws.tabMids)
+	}
+}
+
+// A takeover that opens mid-drag must stop reordering.
+func TestDragTab_TakeoverBlocks(t *testing.T) {
+	ws := newLiveWorkspace(t)
+	replaceTabs(ws, "a", "b", "c")
+	ws.tabMids = []float32{50, 150, 250}
+	started := false
+	ws.helpVisible = true
+	if ws.dragTab(ws.tabs[0], 50, 400, &started) || idsOf(ws) != "abc" {
+		t.Errorf("reordered under takeover: %s", idsOf(ws))
+	}
+}
+
+// Cancel and release share one path; it must clear the drag state.
+func TestEndTabDrag_Clears(t *testing.T) {
+	ws := newLiveWorkspace(t)
+	ws.tabDrag = &tabDragState{t: ws.tabs[0], started: true}
+	ws.endTabDrag()
+	if ws.tabDrag != nil {
+		t.Error("drag state survived endTabDrag")
+	}
+}
+
+// The floating copy shares the gap's shape ID, so it must opt out of the
+// layout transition or it slides away from the pointer.
+func TestTabDragCopy_SnapsAnim(t *testing.T) {
+	ws := newLiveWorkspace(t)
+	ws.addTab()
+	ws.tabDrag = &tabDragState{t: ws.tabs[0], width: 80, started: true}
+	layout := gui.GenerateViewLayout(ws.tabDragCopy(gui.CurrentTheme(), 0), ws.w)
+	if layout.Shape.AnimSnap != gui.AnimSnapAll {
+		t.Errorf("AnimSnap = %v, want AnimSnapAll", layout.Shape.AnimSnap)
 	}
 }
