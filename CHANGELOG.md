@@ -4,19 +4,32 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.21.0] - 2026-12-01
 
 ### Added
 
 - Drag a tab left or right to reorder tabs. The tab follows the pointer and the
   others slide aside to open a gap. A click without movement still selects the
-  tab.
+  tab. (#347, #348)
 - Drag a split divider with the mouse to resize panes. The pointer shows a
   resize cursor over the divider. The grab area is 6px wide, centered on the 1px
-  line.
+  line. (#346)
 - `[font] disable-ligatures = on` turns off font ligatures (`liga`, `calt`,
-  `clig`, `dlig`). Default is off, so ligatures stay on. Needs go-glyph with
-  OpenType feature shaping.
+  `clig`, `dlig`). Default is off, so ligatures stay on. Needs go-glyph v1.31.0
+  with OpenType feature shaping. (#345)
+- Help page shows Mouse gestures (drag, double/triple click, Alt-drag,
+  Shift-click, Cmd/Ctrl-click, middle-click paste) and Session facts (theme,
+  font size, shell PID, broadcast state, config path). The About box gains a
+  copy button that copies the version lines to the clipboard. (#340, #341)
+
+### Changed
+
+- Help page defaults to two columns whenever the window is wide enough (window
+  height no longer picks the count; a short window scrolls), frames the About
+  block in a bordered box centered under the table, pins the Terminal section
+  to the top of the second column, and never splits a section across columns.
+  The "Palette only" and "Lists and search" sections are gone. (#339, #343)
+- Bumped go-gui v0.100.1 → v0.101.0 and go-glyph v1.30.0 → v1.31.0 (#345, #349).
 
 ## [0.20.0] - 2026-11-27
 
