@@ -3,6 +3,7 @@ package term
 import (
 	"time"
 	"unicode/utf8"
+	"unsafe"
 
 	glyph "github.com/go-gui-org/go-glyph"
 	"github.com/go-gui-org/go-gui/gui"
@@ -386,12 +387,36 @@ func (t *Term) drawFgPass(ds *drawState) {
 	t.blinkCells.Store(sawBlink)
 }
 
+// textArenaChunk is the size of one textArena block. It trades allocations
+// against retention: go-glyph's layout cache keeps the string of a cached run,
+// and one such string keeps its whole block alive.
+const textArenaChunk = 4096
+
+// textArena makes the strings of text runs from shared blocks, one allocation
+// per block instead of one per run. It only appends: bytes that back a string
+// are never written again, so a string stays valid for as long as anything
+// holds it (the DrawContext, the canvas cache, the layout cache). A full block
+// is dropped for the garbage collector, never reset.
+type textArena struct{ block []byte }
+
+// str returns a string with the content of b.
+func (a *textArena) str(b []byte) string {
+	if len(b) == 0 || len(b) > textArenaChunk {
+		return string(b)
+	}
+	if len(b) > cap(a.block)-len(a.block) {
+		a.block = make([]byte, 0, textArenaChunk)
+	}
+	off := len(a.block)
+	a.block = append(a.block, b...)
+	return unsafe.String(&a.block[off], len(b))
+}
+
 // flushRun draws the accumulated text run as a single dc.Text call with
 // optional underline decoration, then resets the run state. Trailing spaces
-// are trimmed by reslicing the byte buffer before the single string
-// conversion, so an undecorated run costs exactly one allocation: "abc   "
-// and "abc" still share a layout-cache entry, keeping cache hits stable as
-// tail padding wobbles frame to frame.
+// are trimmed by reslicing the byte buffer before the string is
+// made: "abc   " and "abc" still share a layout-cache entry, keeping cache hits
+// stable as tail padding wobbles frame to frame.
 func (t *Term) flushRun(dc *gui.DrawContext, r int, style gui.TextStyle, yOff float32, fr *flushState) {
 	buf := t.draw.runBuf
 	if !fr.open || len(buf) == 0 {
@@ -409,7 +434,7 @@ func (t *Term) flushRun(dc *gui.DrawContext, r int, style gui.TextStyle, yOff fl
 			return
 		}
 	}
-	text := string(buf)
+	text := t.draw.text.str(buf)
 	cs := style
 	cs.Color = fr.key.color
 	cs.Typeface = fr.key.typeface

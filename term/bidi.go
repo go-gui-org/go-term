@@ -74,13 +74,18 @@ func scanBidiCells(cells []cell, cols int) (entries []entry, bidiStr string) {
 	return entries, sb.String()
 }
 
-// visualReorder applies the Unicode Bidirectional Algorithm (UAX#9) to
-// cells[0:cols] and returns a visual (screen-order, left-to-right) copy.
+// reorderRow applies the Unicode Bidirectional Algorithm (UAX#9) to
+// cells[0:cols] and returns the plan for the visual (screen-order,
+// left-to-right) row. materializeRow turns a plan into cells.
 //
-// v2l[visualCol] = logicalCol; padding entries carry -1.
+// v2l[visualCol] = logicalCol; padding entries carry -1. ops[visualCol] says how
+// to build the visual cell from its source.
 //
-// Returns nil, nil when no reorder trigger is detected — the common case for
-// LTR-only terminals, and the result costs zero allocations.
+// The plan depends only on the rune and width of each cell, which is what lets
+// bidiCache reuse it while colors and attributes change.
+//
+// Returns nil, nil when the algorithm gives no order. The caller applies the
+// rowNeedsBidi gate first.
 //
 // Null cells (Ch==0: continuation or empty) are excluded from the bidi
 // string; every other cell — including spaces — participates, exactly as
@@ -105,13 +110,9 @@ func scanBidiCells(cells []cell, cols int) (entries []entry, bidiStr string) {
 // logical order. Embedders showing untrusted code should be aware;
 // stripping controls on copy would corrupt legitimate RTL text, so the
 // policy is preserve-and-document, not sanitize.
-func visualReorder(cells []cell, cols int) (visual []cell, v2l []int) {
+func reorderRow(cells []cell, cols int) (v2l []int, ops []visualOp) {
 	if cols > len(cells) {
 		cols = len(cells)
-	}
-	// Fast path: zero-allocation check before any allocations in scanBidiCells.
-	if !rowNeedsBidi(cells, cols) {
-		return nil, nil
 	}
 	entries, bidiStr := scanBidiCells(cells, cols)
 	if len(entries) == 0 {
@@ -127,9 +128,8 @@ func visualReorder(cells []cell, cols int) (visual []cell, v2l []int) {
 		return nil, nil
 	}
 
-	blank := defaultCell()
-	visual = make([]cell, 0, cols)
 	v2l = make([]int, 0, cols)
+	ops = make([]visualOp, 0, cols)
 
 	for i := range order.NumRuns() {
 		run := order.Run(i)
@@ -145,46 +145,72 @@ func visualReorder(cells []cell, cols int) (visual []cell, v2l []int) {
 		if run.Direction() == bidi.RightToLeft {
 			// RTL run: cells appear in reverse logical order on screen.
 			for j := last - 1; j >= first; j-- {
-				visual, v2l = appendVisualCell(visual, v2l, cells, entries[j].cellIdx, blank, cols, true)
+				v2l, ops = appendVisualCell(v2l, ops, cells, entries[j].cellIdx, cols, opMirror)
 			}
 		} else {
 			for j := first; j < last; j++ {
-				visual, v2l = appendVisualCell(visual, v2l, cells, entries[j].cellIdx, blank, cols, false)
+				v2l, ops = appendVisualCell(v2l, ops, cells, entries[j].cellIdx, cols, opCopy)
 			}
 		}
 	}
 
 	// Pad to cols with blank cells.
-	for len(visual) < cols {
-		visual = append(visual, blank)
+	for len(v2l) < cols {
 		v2l = append(v2l, -1)
+		ops = append(ops, opCopy)
 	}
 
-	return visual[:cols], v2l[:cols]
+	return v2l[:cols], ops[:cols]
 }
 
-// appendVisualCell appends cells[cellIdx] — and its continuation cell when
-// Width==2 — to the visual/v2l slices, stopping at the cols capacity limit.
-// With mirror, single-rune cells render their UAX#9 mirrored glyph.
+// visualOp says how materializeRow builds one visual cell.
+type visualOp uint8
+
+const (
+	opCopy   visualOp = iota // the source cell, or a blank when v2l is -1
+	opMirror                 // the source cell with its bracket mirrored
+	opCont                   // continuation of the wide head to the left
+)
+
+// appendVisualCell appends the slot for cells[cellIdx] — and its continuation
+// slot when Width==2 — to the plan, stopping at the cols capacity limit.
 //
 // No dangling-wide hazard: appended output is entries plus one continuation
 // per wide cell, which cannot exceed the non-null source cells, so the
 // cols cap never splits a wide pair — the guard is belt-and-braces.
-func appendVisualCell(visual []cell, v2l []int, cells []cell, cellIdx int, blank cell, cols int, mirror bool) ([]cell, []int) {
-	if len(visual) >= cols {
-		return visual, v2l
+func appendVisualCell(v2l []int, ops []visualOp, cells []cell, cellIdx, cols int, op visualOp) ([]int, []visualOp) {
+	if len(v2l) >= cols {
+		return v2l, ops
 	}
-	cell := cells[cellIdx]
-	if mirror && cell.clusterID == 0 {
-		cell.Ch = mirrorRTL(cell.Ch)
-	}
-	visual = append(visual, cell)
 	v2l = append(v2l, cellIdx)
-	if cell.Width == 2 && len(visual) < cols {
-		visual = append(visual, cell.continuation())
+	ops = append(ops, op)
+	if cells[cellIdx].Width == 2 && len(v2l) < cols {
 		v2l = append(v2l, cellIdx+1) // logical continuation at cellIdx+1
+		ops = append(ops, opCont)
 	}
-	return visual, v2l
+	return v2l, ops
+}
+
+// materializeRow fills dst, len(v2l) long, with the visual row that the plan
+// describes for the logical cells src. A continuation is derived from its head,
+// not read from src, so it always carries the head's attributes. dst and src
+// must not overlap. Zero allocations.
+func materializeRow(dst, src []cell, v2l []int, ops []visualOp) {
+	for v, l := range v2l {
+		switch {
+		case ops[v] == opCont:
+			dst[v] = dst[v-1].continuation()
+		case l < 0:
+			dst[v] = defaultCell()
+		default:
+			c := src[l]
+			// Only single-rune cells mirror: a cluster renders its string.
+			if ops[v] == opMirror && c.clusterID == 0 {
+				c.Ch = mirrorRTL(c.Ch)
+			}
+			dst[v] = c
+		}
+	}
 }
 
 // mirrorRTL maps ASCII bracket pairs to their UAX#9 mirrored glyphs.
@@ -225,19 +251,18 @@ func (t *Term) logicalMouseCol(r, c int) int {
 // v2lForViewportRow returns the visual→logical column map for viewport
 // row r, or nil when the row needs no reorder (identity). Input events call
 // it: hover and motion reports on every pointer move, often twice per move.
-// The maps of the last two rows seen are cached (see v2lCacheEntry), so a
-// pointer moving over one RTL row reruns the bidi algorithm only when the row
-// changes. The per-frame draw path uses prepareBiDi instead: its maps belong
-// to the last frame and can be stale after output or a scroll. Caller holds
-// grid.Mu; main thread only.
+// The map comes from the cache that the draw path fills (see bidiCache), so a
+// pointer moving over an RTL row reruns the bidi algorithm only when the row
+// changes. The map is read from the grid as it is now: the per-frame maps in
+// drawState belong to the last frame and can be stale after output or a scroll.
+// Caller holds grid.Mu; main thread only.
 func (t *Term) v2lForViewportRow(r int) []int {
 	g := t.grid
 	cols := g.Cols
 	if cols <= 0 || r < 0 || r >= g.Rows {
 		return nil
 	}
-	// Gate before allocating: almost every row is LTR-only. Same check as
-	// prepareBiDi's scrolled-view path.
+	// Gate before copying the row: almost every row is LTR-only.
 	needBidi := false
 	for c := range cols {
 		if ch := g.ViewCellAt(r, c).Ch; ch != 0 && needsReorder(ch) {
@@ -248,52 +273,104 @@ func (t *Term) v2lForViewportRow(r int) []int {
 	if !needBidi {
 		return nil
 	}
-	for i := range t.mouse.v2lCache {
-		if e := &t.mouse.v2lCache[i]; e.matches(g, r, cols) {
-			return e.v2l
-		}
-	}
-	e := &t.mouse.v2lCache[t.mouse.v2lNext]
-	t.mouse.v2lNext = (t.mouse.v2lNext + 1) % len(t.mouse.v2lCache)
-	// Reuse the entry's buffers: after the first miss per slot, only
-	// visualReorder itself allocates.
-	e.scratch = slices.Grow(e.scratch[:0], cols)[:cols]
-	e.ch = slices.Grow(e.ch[:0], cols)[:cols]
-	e.w = slices.Grow(e.w[:0], cols)[:cols]
+	t.mouse.rowScratch = slices.Grow(t.mouse.rowScratch[:0], cols)[:cols]
 	for c := range cols {
-		vc := g.ViewCellAt(r, c)
-		e.scratch[c] = vc
-		e.ch[c], e.w[c] = vc.Ch, vc.Width
+		t.mouse.rowScratch[c] = g.ViewCellAt(r, c)
 	}
-	_, e.v2l = visualReorder(e.scratch, cols)
-	e.valid = true
-	return e.v2l
+	v2l, _ := t.bidi.plan(t.mouse.rowScratch, cols, g.Rows)
+	return v2l
 }
 
-// v2lCacheEntry is one cached visual→logical map. The key is the row content
-// that visualReorder reads, rune and width per cell (see scanBidiCells and
-// appendVisualCell), compared exactly. A row that moved, scrolled, or was
-// rewritten therefore misses; a hash could collide and hand back a wrong map.
-type v2lCacheEntry struct {
-	ch      []rune
-	w       []uint8
-	v2l     []int
-	scratch []cell
-	valid   bool
+// bidiCache holds the reorder plans of recently seen RTL rows. The draw path and
+// the pointer path share it, so a row that does not change is reordered once.
+// It stays empty in a session with no RTL text. Guarded by grid.Mu; main thread
+// only.
+type bidiCache struct {
+	entries []bidiEntry
+	next    int // slot the next miss overwrites, once the cache is full
 }
 
-// matches reports whether e was built from viewport row r's current content.
-func (e *v2lCacheEntry) matches(g *grid, r, cols int) bool {
-	if !e.valid || len(e.ch) != cols {
+// bidiEntry is one cached plan. The key is the row content that reorderRow
+// reads, rune and width per cell (see scanBidiCells and appendVisualCell),
+// compared exactly. A row that moved, scrolled, or was rewritten therefore
+// misses. hash only skips entries early; a collision cannot return a wrong plan.
+//
+// v2l and ops are never written after the miss that made them, so a caller can
+// keep them across later lookups.
+type bidiEntry struct {
+	hash uint64
+	ch   []rune
+	w    []uint8
+	v2l  []int
+	ops  []visualOp
+}
+
+// bidiRowHash is FNV-1a over the key fields of cells.
+func bidiRowHash(cells []cell) uint64 {
+	h := uint64(14695981039346656037)
+	for i := range cells {
+		h ^= uint64(cells[i].Ch)<<8 | uint64(cells[i].Width)
+		h *= 1099511628211
+	}
+	return h
+}
+
+func (e *bidiEntry) matches(hash uint64, cells []cell) bool {
+	if e.hash != hash || len(e.ch) != len(cells) {
 		return false
 	}
-	for c := range cols {
-		vc := g.ViewCellAt(r, c)
-		if vc.Ch != e.ch[c] || vc.Width != e.w[c] {
+	for i := range cells {
+		if cells[i].Ch != e.ch[i] || cells[i].Width != e.w[i] {
 			return false
 		}
 	}
 	return true
+}
+
+// plan returns the reorder plan for cells[0:cols], computing it on a miss.
+// viewRows sizes the cache: it must hold every row of a frame with room to
+// spare, because a FIFO smaller than the screen would miss on every row.
+func (c *bidiCache) plan(cells []cell, cols, viewRows int) ([]int, []visualOp) {
+	cells = cells[:min(cols, len(cells))]
+	hash := bidiRowHash(cells)
+	for i := range c.entries {
+		if e := &c.entries[i]; e.matches(hash, cells) {
+			return e.v2l, e.ops
+		}
+	}
+	limit := 2*viewRows + 4
+	if len(c.entries) > limit { // the window shrank
+		clear(c.entries[limit:])
+		c.entries = c.entries[:limit]
+	}
+	var e *bidiEntry
+	if len(c.entries) < limit {
+		c.entries = append(c.entries, bidiEntry{})
+		e = &c.entries[len(c.entries)-1]
+	} else {
+		c.next %= limit
+		e = &c.entries[c.next]
+		c.next++
+	}
+	e.hash = hash
+	e.ch = slices.Grow(e.ch[:0], len(cells))[:len(cells)]
+	e.w = slices.Grow(e.w[:0], len(cells))[:len(cells)]
+	for i := range cells {
+		e.ch[i], e.w[i] = cells[i].Ch, cells[i].Width
+	}
+	e.v2l, e.ops = reorderRow(cells, len(cells))
+	return e.v2l, e.ops
+}
+
+// visualRow writes the visual form of src[0:cols] into dst and returns its
+// visual→logical map, or nil (dst untouched) when the row has no order.
+// len(dst) must be at least cols.
+func (c *bidiCache) visualRow(dst, src []cell, cols, viewRows int) []int {
+	v2l, ops := c.plan(src, cols, viewRows)
+	if v2l != nil {
+		materializeRow(dst, src, v2l, ops)
+	}
+	return v2l
 }
 
 // logicalCell maps a visual cell column to its logical column.

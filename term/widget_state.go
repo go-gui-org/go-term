@@ -293,12 +293,9 @@ type mouseState struct {
 	// the row, or comes back to the press point, restores the anchor from here.
 	selStartAnchor contentPos
 
-	// v2lCache holds the visual→logical maps of the last rows the pointer
-	// crossed, so v2lForViewportRow does not rerun the bidi algorithm on
-	// every move. Guarded by grid.Mu, like the grid it mirrors.
-	v2lCache [2]v2lCacheEntry
-	// v2lNext is the v2lCache slot the next miss overwrites.
-	v2lNext int
+	// rowScratch is the viewport row that v2lForViewportRow copies out of the
+	// grid. Guarded by grid.Mu.
+	rowScratch []cell
 }
 
 // drawBufs holds per-frame scratch buffers reused across onDraw calls.
@@ -318,7 +315,10 @@ type drawBufs struct {
 	urlBuf      []rowBounds     // pre-allocated hover-URL highlight rows
 	bidiVisRows [][]cell        // visual-reordered rows for current frame
 	bidiV2LRows [][]int         // visual→logical column maps
-	bidiScratch []cell          // reused per-row cell buffer for BiDi pre-pass
+	bidiFlat    []cell          // backing store for bidiVisRows, rows*cols cells
+	bidiPartial []cell          // visual form of the partial top row
+	// text backs the strings of coalesced text runs (see textArena).
+	text textArena
 	// resolvedFlat is the backing store for resolvedRows: one resolveCell
 	// per viewport cell, resolved once per non-live frame and shared by
 	// the BiDi scan and both text passes. Grown on resize, resliced (never
@@ -343,6 +343,8 @@ type drawBufs struct {
 // Term is a terminal-emulator widget bound to a single pty-backed shell.
 // Use New to construct, View to embed in a layout, Close to tear down.
 type Term struct {
+	// bidi caches RTL row reorder plans. Guarded by grid.Mu; main thread only.
+	bidi      bidiCache
 	scrollbar scrollbarState
 
 	// cursorEpoch is the reference time for blink-phase calculation.

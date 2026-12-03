@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- **Drawing and parsing allocate and cost less.** A right-to-left row is
+  reordered only when its text changes, text runs share memory blocks, and plain
+  text skips the wide-character cleanup. On a 60x200 screen, a static frame drops
+  from 195 to 16 allocations (4272 to 13 when every row is right-to-left, and
+  2.7x faster). Plain-text parsing is about 11-15% faster.
+
 ## [0.21.0] - 2026-12-01
 
 ### Added
