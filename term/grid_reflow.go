@@ -768,6 +768,8 @@ func (g *grid) Resize(rows, cols int) {
 	// the ring was re-carved by repopulateScrollback, so no row is borrowed.
 	g.resetRows()
 	g.Dirty = make([]bool, rows)
+	// The new slice is all clean. A stale count would make markAllDirty skip it.
+	g.dirtyCount = 0
 	g.markAllDirty()
 
 	g.Top = 0

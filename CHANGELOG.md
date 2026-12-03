@@ -27,6 +27,10 @@ adheres to [Semantic Versioning](https://semver.org/).
   text skips the wide-character cleanup. On a 60x200 screen, a static frame
   drops from 195 to 16 allocations (4272 to 13 when every row is right-to-left,
   and 2.7x faster). Plain-text parsing is about 11-15% faster.
+- **Heavy output and redraws use less CPU.** A line end or escape sequence after
+  plain text no longer runs the grapheme segmenter, a scroll does not mark rows
+  that are already dirty, and the draw passes reuse the text style of
+  neighboring cells that look the same.
 
 ### Fixed
 

@@ -170,6 +170,45 @@ func cellRunKey(cell cell, base gui.TextStyle, g *grid, hoverLinkID uint16, urlH
 	}
 }
 
+// runKeyInputs holds everything cellRunKey reads that can differ between two cells of
+// one frame: FG, BG and Attrs (fgOf, bgOf for the contrast clamp, and the style bits),
+// ULColor and ULStyle (underline), LinkID (underline and hover recolor) and urlHover.
+// base, g and hoverLinkID are fixed for a frame. Ch matters only for a bold geometry
+// glyph, which runKeyMemo never caches. Add a field here when cellRunKey reads a new one.
+type runKeyInputs struct {
+	fg, bg, ulColor uint32
+	attrs, linkID   uint16
+	ulStyle         uint8
+	urlHover        bool
+}
+
+// runKeyMemo reuses the last runKey while neighbouring cells carry the same attributes,
+// which is the common case in terminal text. The zero value is empty. Use one memo for
+// one frame only: it does not compare base, g or hoverLinkID.
+type runKeyMemo struct {
+	in    runKeyInputs
+	k     runKey
+	valid bool
+}
+
+// key returns cellRunKey(c, base, g, hoverLinkID, urlHover). Caller holds grid.Mu.
+func (m *runKeyMemo) key(c cell, base gui.TextStyle, g *grid, hoverLinkID uint16, urlHover bool) runKey {
+	// cellRunKey drops bold for a geometry glyph, so such a cell has a key its
+	// attributes do not predict. Compute it and leave the memo as it is.
+	if c.Attrs&attrBold != 0 && isGeometryGlyph(c.Ch) {
+		return cellRunKey(c, base, g, hoverLinkID, urlHover)
+	}
+	in := runKeyInputs{
+		fg: c.FG, bg: c.BG, ulColor: c.ULColor,
+		attrs: c.Attrs, linkID: c.LinkID,
+		ulStyle: c.ULStyle, urlHover: urlHover,
+	}
+	if !m.valid || in != m.in {
+		m.in, m.k, m.valid = in, cellRunKey(c, base, g, hoverLinkID, urlHover), true
+	}
+	return m.k
+}
+
 // drawBgPass paints background-color runs. One call to fillRun per
 // contiguous same-color span. Skips DefaultBG cells (canvas already filled).
 func (t *Term) drawBgPass(ds *drawState) {
@@ -206,7 +245,7 @@ func (t *Term) drawBgPrecomputed(dc *gui.DrawContext, r int, row []cell, yOff fl
 }
 
 // drawBgResolved coalesces background-color runs for a single row.
-// Uses resolveVisual so BiDi-reordered rows and regular rows share one path.
+// Uses visualRow so BiDi-reordered rows and regular rows share one path.
 func (t *Term) drawBgResolved(dc *gui.DrawContext, r int, yOff float32, ds *drawState) {
 	g := ds.g
 	cols := ds.cols
@@ -215,10 +254,11 @@ func (t *Term) drawBgResolved(dc *gui.DrawContext, r int, yOff float32, ds *draw
 	// A row that ends as a single run (runStart still 0 at the final fill) is
 	// exactly that uniform case, so the flag costs no extra scan.
 	last := r == ds.renderRows-1
+	row := ds.visualRow(r)
 	runStart := 0
-	runColor := g.bgOf(ds.resolveVisual(r, 0))
+	runColor := g.bgOf(row[0])
 	for c := 1; c < cols; c++ {
-		cur := g.bgOf(ds.resolveVisual(r, c))
+		cur := g.bgOf(row[c])
 		if cur != runColor {
 			t.fillRun(dc, r, runStart, c, runColor, yOff, false)
 			runStart = c
@@ -311,6 +351,7 @@ func (t *Term) drawFgPass(ds *drawState) {
 	}
 
 	var fr flushState
+	var memo runKeyMemo // spans rows: nothing it compares depends on the row
 	for r := ds.renderTop; r < ds.renderRows; r++ {
 		fr.open = false
 		t.draw.runBuf = t.draw.runBuf[:0]
@@ -318,8 +359,9 @@ func (t *Term) drawFgPass(ds *drawState) {
 		// rowY is constant across the row: hoist it out of the per-cell
 		// emit path (each call pays a float64 Round plus a snap).
 		rowY := t.rowY(r, yOff)
+		row := ds.visualRow(r)
 		for c := range cols {
-			cell := ds.resolveVisual(r, c)
+			cell := row[c]
 			if cell.Width == 0 && cell.Ch == 0 {
 				// Continuation cell of a wide character — the Width==2 branch
 				// below already closed the run before emitting the head, so
@@ -338,7 +380,7 @@ func (t *Term) drawFgPass(ds *drawState) {
 					urlHover = true
 				}
 			}
-			k := cellRunKey(cell, style, g, hoverLinkID, urlHover)
+			k := memo.key(cell, style, g, hoverLinkID, urlHover)
 			isPlainSpace := cell.Ch == ' ' && cell.Attrs&attrVisual == 0 && cell.LinkID == 0
 			if cell.Width == 2 {
 				t.flushRun(dc, r, style, yOff, &fr)

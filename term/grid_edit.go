@@ -71,6 +71,15 @@ func isPlainWide(r rune) bool {
 // Called before control sequences (so DSR/CPR see the advanced cursor) and at
 // the end of a Feed batch (so a trailing syllable renders without lag).
 func (g *grid) FlushGrapheme() {
+	// A lone printable ASCII byte is a complete width-1 cluster: nothing is left to
+	// extend it. This runs at every line end and before every escape sequence, so skip
+	// the segmenter, as PutRune's fast path does.
+	if len(g.gphBuf) == 1 && g.gphBuf[0] >= 0x20 && g.gphBuf[0] < 0x7f {
+		b := g.gphBuf[0]
+		g.gphBuf = g.gphBuf[:0]
+		g.putCell(rune(b), 0, 1)
+		return
+	}
 	g.drainAksharas(true)
 }
 

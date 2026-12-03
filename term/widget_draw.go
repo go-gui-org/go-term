@@ -245,6 +245,21 @@ func (ds *drawState) resolveVisual(r, c int) cell {
 	return ds.resolveCell(r, c)
 }
 
+// visualRow returns the cells of viewport row r as they are painted, for passes that
+// walk a whole row. It holds what resolveVisual returns for each column, with the choice
+// of source made once per row instead of once per cell. prepareResolved fills
+// resolvedRows on every non-live frame, so the last case is a live frame, where a cell
+// needs no transform.
+func (ds *drawState) visualRow(r int) []cell {
+	if row := ds.bidiVisRows[r]; row != nil {
+		return row
+	}
+	if ds.resolvedRows != nil {
+		return ds.resolvedRows[r]
+	}
+	return ds.slots[ds.rowMap[r]][:ds.cols]
+}
+
 // flushState tracks an in-progress text-run for fg-pass run coalescing.
 type flushState struct {
 	start int
