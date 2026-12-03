@@ -32,6 +32,8 @@ func csiIntermediateKnown(final, inter byte) bool {
 		return inter == '$' || inter == '*' // DECFRA, DECSACE
 	case 'r', 't', 'v', 'z', '{':
 		return inter == '$' // DECCARA, DECRARA, DECCRA, DECERA, DECSERA
+	case '}', '~':
+		return inter == '\'' // DECIC, DECDC
 	}
 	return false
 }
@@ -209,6 +211,16 @@ func (p *parser) dispatchCSI(final byte) {
 		p.g.InsertChars(p.param(0, 1))
 	case 'P':
 		p.g.DeleteChars(p.param(0, 1))
+	case '}':
+		// DECIC — insert column. A bare '}' is not a function.
+		if p.intermediate == '\'' {
+			p.g.InsertColumns(max(p.param(0, 1), 1))
+		}
+	case '~':
+		// DECDC — delete column.
+		if p.intermediate == '\'' {
+			p.g.DeleteColumns(max(p.param(0, 1), 1))
+		}
 	case 'S':
 		p.g.ScrollUp(p.param(0, 1))
 	case 'T':

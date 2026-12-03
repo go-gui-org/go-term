@@ -8,6 +8,9 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Insert column and delete column (DECIC `CSI Pn ' }`, DECDC `CSI Pn ' ~`). They
+  shift the columns from the cursor to the right margin on each row of the
+  scroll region. (#354)
 - Left and right margins (DECLRMM `CSI ? 69 h`, DECSLRM `CSI Pl ; Pr s`), so an
   application such as tmux can scroll one side-by-side pane without a redraw.
   Autowrap, CR, BS, tabs, cursor movement, origin mode, CPR, scrolling,
@@ -21,9 +24,14 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 - **Drawing and parsing allocate and cost less.** A right-to-left row is
   reordered only when its text changes, text runs share memory blocks, and plain
-  text skips the wide-character cleanup. On a 60x200 screen, a static frame drops
-  from 195 to 16 allocations (4272 to 13 when every row is right-to-left, and
-  2.7x faster). Plain-text parsing is about 11-15% faster.
+  text skips the wide-character cleanup. On a 60x200 screen, a static frame
+  drops from 195 to 16 allocations (4272 to 13 when every row is right-to-left,
+  and 2.7x faster). Plain-text parsing is about 11-15% faster.
+
+### Fixed
+
+- Insert and delete characters (`CSI Ps @`, `CSI Ps P`) no longer break a wide
+  character that moves whole, such as one at the cursor after an insert.
 
 ## [0.21.0] - 2026-12-01
 
@@ -47,9 +55,9 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 - Help page defaults to two columns whenever the window is wide enough (window
   height no longer picks the count; a short window scrolls), frames the About
-  block in a bordered box centered under the table, pins the Terminal section
-  to the top of the second column, and never splits a section across columns.
-  The "Palette only" and "Lists and search" sections are gone. (#339, #343)
+  block in a bordered box centered under the table, pins the Terminal section to
+  the top of the second column, and never splits a section across columns. The
+  "Palette only" and "Lists and search" sections are gone. (#339, #343)
 - Bumped go-gui v0.100.1 → v0.101.0 and go-glyph v1.30.0 → v1.31.0 (#345, #349).
 
 ## [0.20.0] - 2026-11-27
