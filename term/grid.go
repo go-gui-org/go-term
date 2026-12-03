@@ -893,6 +893,11 @@ func (g *grid) markDirty(r int) {
 
 func (g *grid) markAllDirty() {
 	g.mutSeq++
+	// A full-screen scroll calls this on every line feed, and between two frames the
+	// rows are almost always dirty already. The mutation still counts (mutSeq above).
+	if g.dirtyCount == len(g.Dirty) {
+		return
+	}
 	for i := range g.Dirty {
 		g.Dirty[i] = true
 	}
