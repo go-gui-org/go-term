@@ -372,22 +372,28 @@ func (g *grid) putCell(ch rune, clusterID uint16, w int) {
 	if g.InsertMode {
 		g.InsertChars(w)
 	}
-	g.eraseWideAt(g.CursorR, g.CursorC)
-	if w == 2 {
-		g.eraseWideAt(g.CursorR, g.CursorC+1)
-	}
-	head := cell{
-		Ch: ch, FG: g.CurFG, BG: g.CurBG,
-		Attrs: g.CurAttrs, Width: uint8(w), LinkID: g.CurLinkID,
-		ULStyle: g.CurULStyle, ULColor: g.CurULColor,
-		clusterID: clusterID,
-	}
-	if c := g.At(g.CursorR, g.CursorC); c != nil {
-		*c = head
-	}
-	if w == 2 {
-		if c := g.At(g.CursorR, g.CursorC+1); c != nil {
-			*c = head.continuation()
+	// The row is fetched once, after every wrap and insert above. A width-1
+	// cell is no part of a wide pair, so only the other widths need
+	// eraseWideAt: this is the per-byte path of plain text.
+	row := g.row(g.CursorR)
+	c := g.CursorC
+	second := w == 2 && c+1 < len(row)
+	if c >= 0 && c < len(row) {
+		if row[c].Width != 1 {
+			g.eraseWideAt(g.CursorR, c)
+		}
+		if second && row[c+1].Width != 1 {
+			g.eraseWideAt(g.CursorR, c+1)
+		}
+		head := cell{
+			Ch: ch, FG: g.CurFG, BG: g.CurBG,
+			Attrs: g.CurAttrs, Width: uint8(w), LinkID: g.CurLinkID,
+			ULStyle: g.CurULStyle, ULColor: g.CurULColor,
+			clusterID: clusterID,
+		}
+		row[c] = head
+		if second {
+			row[c+1] = head.continuation()
 		}
 	}
 	// Text written into an image's cells destroys it, for the protocols that

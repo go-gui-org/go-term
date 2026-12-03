@@ -2,6 +2,7 @@ package term
 
 import (
 	"math"
+	"slices"
 	"time"
 
 	"github.com/go-gui-org/go-gui/gui"
@@ -697,36 +698,26 @@ func (t *Term) prepareBiDi(ds *drawState) {
 	ds.bidiV2LRows = t.draw.bidiV2LRows
 	cols := ds.cols
 	for r := ds.renderTop; r < renderRows; r++ {
-		var needBidi bool
+		// The source row holds exactly what resolveCell returns: live frames
+		// index the grid row, other frames read the prepareResolved cache.
+		var src []cell
 		if ds.live {
-			needBidi = rowNeedsBidi(ds.slots[ds.rowMap[r]], cols)
+			src = ds.slots[ds.rowMap[r]]
 		} else {
-			// Scan the prepareResolved cache: resolveCell's selection
-			// tint and search inversion never touch Ch, so the predicate
-			// matches the old per-cell ViewCellAt scan exactly.
-			for c := range cols {
-				if ch := ds.resolvedRows[r][c].Ch; ch != 0 && needsReorder(ch) {
-					needBidi = true
-					break
-				}
-			}
+			src = ds.resolvedRows[r]
 		}
-		if !needBidi {
+		if !rowNeedsBidi(src, cols) {
 			continue
 		}
-		if cap(t.draw.bidiScratch) < cols {
-			t.draw.bidiScratch = make([]cell, cols)
-		} else {
-			t.draw.bidiScratch = t.draw.bidiScratch[:cols]
+		// Sized for the whole viewport on the first RTL row, so a session
+		// without RTL text never allocates it.
+		if need := renderRows * cols; cap(t.draw.bidiFlat) < need {
+			t.draw.bidiFlat = make([]cell, need)
 		}
-		if ds.live {
-			for c := range cols {
-				t.draw.bidiScratch[c] = ds.resolveCell(r, c)
-			}
-		} else {
-			copy(t.draw.bidiScratch, ds.resolvedRows[r])
+		dst := t.draw.bidiFlat[:renderRows*cols][r*cols : (r+1)*cols : (r+1)*cols]
+		if v2l := t.bidi.visualRow(dst, src, cols, renderRows); v2l != nil {
+			ds.bidiVisRows[r], ds.bidiV2LRows[r] = dst, v2l
 		}
-		ds.bidiVisRows[r], ds.bidiV2LRows[r] = visualReorder(t.draw.bidiScratch, cols)
 	}
 }
 
@@ -811,8 +802,9 @@ func (t *Term) preparePartialRow(ds *drawState) {
 	}
 	row := ds.g.partialTopRow()
 	if row != nil && rowNeedsBidi(row, ds.cols) {
-		if vis, _ := visualReorder(row, ds.cols); vis != nil {
-			row = vis
+		t.draw.bidiPartial = slices.Grow(t.draw.bidiPartial[:0], ds.cols)[:ds.cols]
+		if t.bidi.visualRow(t.draw.bidiPartial, row, ds.cols, ds.rows) != nil {
+			row = t.draw.bidiPartial
 		}
 	}
 	ds.partialRow = row

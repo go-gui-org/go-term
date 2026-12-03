@@ -543,6 +543,22 @@ func TestVisualReorder_PreserveAttributes(t *testing.T) {
 	}
 }
 
+// visualReorder is the uncached form of the draw path: gate, plan, materialize.
+// Tests use it as the reference that bidiCache must agree with.
+func visualReorder(cells []cell, cols int) (visual []cell, v2l []int) {
+	cols = min(cols, len(cells))
+	if !rowNeedsBidi(cells, cols) {
+		return nil, nil
+	}
+	v2l, ops := reorderRow(cells, cols)
+	if v2l == nil {
+		return nil, nil
+	}
+	visual = make([]cell, len(v2l))
+	materializeRow(visual, cells, v2l, ops)
+	return visual, v2l
+}
+
 // BenchmarkVisualReorder_FullRow measures the BiDi visual-reordering cost
 // for a row with mixed LTR/RTL content at a realistic terminal width.
 func BenchmarkVisualReorder_FullRow(b *testing.B) {
