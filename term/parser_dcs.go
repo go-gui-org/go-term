@@ -43,6 +43,10 @@ func (p *parser) replyDECRQSS(body []byte) {
 		top := p.g.Top + 1
 		bot := p.g.Bottom + 1
 		out = appendReply(out, []byte("1$r"+strconv.Itoa(top)+";"+strconv.Itoa(bot)+"r"))
+	case "s":
+		// DECSLRM — the left and right margins.
+		out = appendReply(out, []byte("1$r"+strconv.Itoa(p.g.Left+1)+";"+
+			strconv.Itoa(p.g.Right+1)+"s"))
 	case " q":
 		out = appendReply(out, []byte("1$r"+strconv.Itoa(p.g.DECSCUSRParam())+" q"))
 	case "\"q":

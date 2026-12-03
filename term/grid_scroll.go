@@ -158,6 +158,10 @@ func (g *grid) scrollUpRegion(n int) {
 	if n <= 0 || !g.regionValid() {
 		return
 	}
+	if g.partialWidth() {
+		g.scrollColumns(g.Top, g.Bottom, n, false)
+		return
+	}
 	height := g.Bottom - g.Top + 1
 	if n > height {
 		n = height
@@ -251,6 +255,10 @@ func (g *grid) scrollDownRegion(n int) {
 	if n <= 0 || !g.regionValid() {
 		return
 	}
+	if g.partialWidth() {
+		g.scrollColumns(g.Top, g.Bottom, n, true)
+		return
+	}
 	height := g.Bottom - g.Top + 1
 	if n > height {
 		n = height
@@ -287,7 +295,7 @@ func (g *grid) SetScrollRegion(top, bottom int) {
 		g.Bottom = bottom
 	}
 	if g.OriginMode && g.regionValid() {
-		g.CursorR, g.CursorC = g.Top, 0
+		g.CursorR, g.CursorC = g.Top, g.Left
 		return
 	}
 	g.CursorR, g.CursorC = 0, 0

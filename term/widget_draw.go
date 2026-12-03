@@ -741,7 +741,7 @@ func (t *Term) prepareIMEShift(ds *drawState) {
 	if !t.ime.composing || !ds.g.viewLive() {
 		return
 	}
-	r, c0, cols := ds.g.CursorR, ds.g.CursorC, ds.cols
+	r, c0, cols := ds.g.CursorR, ds.g.viewCol(), ds.cols
 	if r < ds.renderTop || r >= ds.renderRows || r >= len(ds.bidiVisRows) || c0 >= cols {
 		return
 	}

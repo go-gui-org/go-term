@@ -118,6 +118,25 @@ func (g *grid) scrollGraphicsRegion(top, bottom, n int, down bool) {
 	}
 }
 
+// dropGraphicsInArea removes every image that touches live rows [top..bottom]
+// and columns [from,to). Unlike occludeGraphics it also removes Kitty
+// placements: a scroll limited to some columns cannot move part of an image.
+// Caller holds Mu.
+func (g *grid) dropGraphicsInArea(top, bottom, from, to int) {
+	base := g.Scrollback.Len()
+	j := 0
+	for _, gr := range g.Graphics {
+		if gr.OriginR <= base+bottom && gr.OriginR+gr.Rows > base+top &&
+			gr.OriginC < to && gr.OriginC+gr.Cols > from {
+			continue
+		}
+		g.Graphics[j] = gr
+		j++
+	}
+	clear(g.Graphics[j:])
+	g.Graphics = g.Graphics[:j]
+}
+
 // trimGraphics drops `extra` rows from the front of all graphic origins,
 // discarding any whose covered range falls entirely above row 0. Called
 // after scrollback is trimmed. Both screens' lists are anchored to the same
@@ -340,7 +359,7 @@ func (g *grid) addGraphicCells(src string, widthPx, heightPx, cols, rows int) (i
 		rows = MaxGridDim
 	}
 	originR := g.Scrollback.Len() + g.CursorR
-	originC := g.CursorC
+	originC := g.viewCol()
 	if originC+cols > g.Cols {
 		cols = g.Cols - originC
 		if cols <= 0 {

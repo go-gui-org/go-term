@@ -3,15 +3,19 @@ package term
 import "strconv"
 
 // cprPos returns the 1-based cursor position a CPR or DECXCPR reports. In
-// origin mode the row counts from the top margin — the same coordinates CUP
-// takes, so a client can feed the report straight back (xterm). There are no
-// left/right margins (DECLRMM), so the column is always absolute.
+// origin mode the row counts from the top margin and the column from the left
+// margin — the same coordinates CUP takes, so a client can feed the report
+// straight back (xterm).
 func (p *parser) cprPos() (row, col int) {
 	row = p.g.CursorR + 1
 	if p.g.OriginMode && p.g.regionValid() {
 		row -= p.g.Top
 	}
-	return row, p.g.settledCol() + 1
+	col = p.g.settledCol() + 1
+	if p.g.OriginMode {
+		col = max(col-p.g.Left, 1)
+	}
+	return row, col
 }
 
 // csiIntermediateKnown reports whether the no-leader switch in dispatchCSI
@@ -138,6 +142,11 @@ func (p *parser) dispatchCSI(final byte) {
 	case 'm':
 		p.applySGR()
 	case 's':
+		// DECSLRM while DECLRMM is set, else SCOSC (save cursor).
+		if p.g.LRMode {
+			p.g.SetColumnMargins(p.param(0, 1)-1, p.param(1, p.g.Cols)-1)
+			break
+		}
 		p.g.SaveCursor()
 	case 'u':
 		p.g.RestoreCursor()
@@ -149,16 +158,16 @@ func (p *parser) dispatchCSI(final byte) {
 		p.g.CursorForward(p.param(0, 1))
 	case 'D':
 		p.g.CursorBack(p.param(0, 1))
-	case 'E': // CNL — Cursor Next Line; column always resets to 0, not to scroll-region margin
+	case 'E': // CNL — Cursor Next Line, then carriage return
 		p.g.CursorDown(p.param(0, 1))
-		p.g.MoveCursor(p.g.CursorR, 0)
-	case 'F': // CPL — Cursor Preceding Line; same: column 0, not origin-mode relative
+		p.g.CarriageReturn()
+	case 'F': // CPL — Cursor Preceding Line, then carriage return
 		p.g.CursorUp(p.param(0, 1))
-		p.g.MoveCursor(p.g.CursorR, 0)
+		p.g.CarriageReturn()
 	case 'G', '`':
-		p.g.MoveCursor(p.g.CursorR, p.param(0, 1)-1)
+		p.g.MoveColumn(p.param(0, 1) - 1)
 	case 'd':
-		p.g.MoveCursorOrigin(p.param(0, 1)-1, p.g.CursorC)
+		p.g.MoveRow(p.param(0, 1) - 1)
 	case 'H', 'f':
 		p.g.MoveCursorOrigin(p.param(0, 1)-1, p.param(1, 1)-1)
 	case 'J':
@@ -422,10 +431,12 @@ func (p *parser) applyDECMode(set bool) {
 			}
 		case 7:
 			p.g.AutoWrap = set
+		case 69:
+			p.g.SetLRMode(set)
 		case 6:
 			p.g.OriginMode = set
 			if set && p.g.regionValid() {
-				p.g.CursorR, p.g.CursorC = p.g.Top, 0
+				p.g.CursorR, p.g.CursorC = p.g.Top, p.g.Left
 			} else if !set {
 				p.g.CursorR, p.g.CursorC = 0, 0
 			}
@@ -587,6 +598,8 @@ func (p *parser) decModeState(n int) int {
 		return boolState(p.g.OriginMode)
 	case 7:
 		return boolState(p.g.AutoWrap)
+	case 69:
+		return boolState(p.g.LRMode)
 	case 25:
 		return boolState(p.g.CursorVisible)
 	case 47, 1047, 1049:

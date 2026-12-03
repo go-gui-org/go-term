@@ -6,6 +6,17 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Left and right margins (DECLRMM `CSI ? 69 h`, DECSLRM `CSI Pl ; Pr s`), so an
+  application such as tmux can scroll one side-by-side pane without a redraw.
+  Autowrap, CR, BS, tabs, cursor movement, origin mode, CPR, scrolling,
+  insert/delete of lines and characters, and rectangle operations obey the
+  margins. DECRQM and DECRQSS report them. While the mode is on, `CSI s` sets
+  the margins instead of saving the cursor. A scroll limited to some columns
+  does not add to scrollback and removes images that touch the area. A resize
+  restores full width. (#352)
+
 ### Changed
 
 - **Drawing and parsing allocate and cost less.** A right-to-left row is

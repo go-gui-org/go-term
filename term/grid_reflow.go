@@ -694,12 +694,18 @@ func (g *grid) Resize(rows, cols int) {
 		// path above no reflow clamps the cursor: pin it here, or the
 		// next Put indexes RowWrapped out of range.
 		g.CursorR = clamp(g.CursorR, 0, rows-1)
-		g.CursorC = clamp(g.CursorC, 0, cols-1)
+		g.CursorC = clamp(g.settledCol(), 0, cols-1)
 
 		if len(g.mainSaved.cells) == g.Rows*g.Cols {
 			savedRW := g.mainSaved.rowWrapped
 			if len(savedRW) != g.Rows {
 				savedRW = make([]bool, g.Rows)
+			}
+			savedC := g.mainSaved.cursorC
+			// Same rule as viewCol: a wrap parked on an inner margin is
+			// that column, not "past the end".
+			if savedC >= g.Cols && g.mainSaved.pendingInset > 0 {
+				savedC = g.Cols - 1 - g.mainSaved.pendingInset
 			}
 			res := logicalReflow(reflowConfig{
 				cells:         g.mainSaved.cells,
@@ -711,7 +717,7 @@ func (g *grid) Resize(rows, cols int) {
 				newRows:       rows,
 				newCols:       cols,
 				cursorR:       g.mainSaved.cursorR,
-				cursorC:       g.mainSaved.cursorC,
+				cursorC:       savedC,
 				scrollbackCap: g.ScrollbackCap,
 				arena:         &g.reflowArena,
 				// Marks, selection and graphics describe main-screen
@@ -730,6 +736,7 @@ func (g *grid) Resize(rows, cols int) {
 			g.mainSaved.cursorC = res.cursorC
 			g.mainSaved.top = 0
 			g.mainSaved.bottom = rows - 1
+			g.mainSaved.left, g.mainSaved.right = 0, cols-1
 		}
 	} else {
 		res := logicalReflow(reflowConfig{
@@ -742,7 +749,7 @@ func (g *grid) Resize(rows, cols int) {
 			newRows:       rows,
 			newCols:       cols,
 			cursorR:       g.CursorR,
-			cursorC:       g.CursorC,
+			cursorC:       g.viewCol(),
 			scrollbackCap: g.ScrollbackCap,
 			arena:         &g.reflowArena,
 			trackRows:     trackRows,
@@ -765,6 +772,7 @@ func (g *grid) Resize(rows, cols int) {
 
 	g.Top = 0
 	g.Bottom = rows - 1
+	g.Left, g.Right, g.pendingInset = 0, cols-1, 0
 	g.ViewOffset = 0
 	g.ViewSubPx = 0
 

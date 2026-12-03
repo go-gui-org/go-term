@@ -83,6 +83,8 @@ type savedCursor struct {
 	originMode bool
 	insertMode bool
 	valid      bool
+
+	pendingInset int // see grid.pendingInset
 }
 
 // MoveCursor sets the cursor to (r,c), clamped to grid bounds. Used by
@@ -110,9 +112,8 @@ func (g *grid) MoveCursor(r, c int) {
 	g.markDirty(r)
 }
 
-// MoveCursorOrigin applies DECOM semantics: r is relative to Top when
-// OriginMode is enabled, and the row is clamped to the active scroll
-// region. Column handling remains full-width.
+// MoveCursorOrigin applies DECOM semantics: when OriginMode is enabled, r is
+// relative to Top and c to Left, and both are clamped to the margins.
 func (g *grid) MoveCursorOrigin(r, c int) {
 	if g.Rows < 1 || g.Cols < 1 {
 		return
@@ -128,15 +129,36 @@ func (g *grid) MoveCursorOrigin(r, c int) {
 	if r > g.Bottom {
 		r = g.Bottom
 	}
-	if c < 0 {
-		c = 0
-	}
-	if c >= g.Cols {
-		c = g.Cols - 1
-	}
+	c = g.originCol(c)
 	g.markDirty(g.CursorR)
 	g.CursorR, g.CursorC = r, c
 	g.markDirty(r)
+}
+
+// originCol resolves a 0-based column parameter: under DECOM it counts from
+// the left margin and stops at the right one.
+func (g *grid) originCol(c int) int {
+	if !g.OriginMode {
+		return clamp(c, 0, max(g.Cols-1, 0))
+	}
+	return g.Left + clamp(c, 0, max(g.Right-g.Left, 0))
+}
+
+// MoveColumn implements CHA and HPA: move to column c on the current row.
+func (g *grid) MoveColumn(c int) { g.MoveCursor(g.CursorR, g.originCol(c)) }
+
+// MoveRow implements VPA: move to row r (origin-relative under DECOM) and
+// keep the absolute column.
+func (g *grid) MoveRow(r int) {
+	c := g.settledCol()
+	g.MoveCursorOrigin(r, 0)
+	g.MoveCursor(g.CursorR, c)
+}
+
+// inColumnMargins reports whether the cursor is between Left and Right.
+func (g *grid) inColumnMargins() bool {
+	c := g.settledCol()
+	return c >= g.Left && c <= g.Right
 }
 
 // saturateDelta clamps a cursor-motion count to [0, bound] so
@@ -160,7 +182,7 @@ func (g *grid) CursorUp(n int) {
 	if g.OriginMode && g.regionValid() && g.CursorR >= g.Top && g.CursorR <= g.Bottom && r < g.Top {
 		r = g.Top
 	}
-	g.MoveCursor(r, g.CursorC)
+	g.MoveCursor(r, g.settledCol())
 }
 
 func (g *grid) CursorDown(n int) {
@@ -169,17 +191,42 @@ func (g *grid) CursorDown(n int) {
 	if g.OriginMode && g.regionValid() && g.CursorR >= g.Top && g.CursorR <= g.Bottom && r > g.Bottom {
 		r = g.Bottom
 	}
-	g.MoveCursor(r, g.CursorC)
+	g.MoveCursor(r, g.settledCol())
 }
 
 func (g *grid) CursorForward(n int) {
 	n = saturateDelta(n, g.Cols)
-	g.MoveCursor(g.CursorR, g.settledCol()+n)
+	// The right margin stops a cursor that starts at or left of it.
+	c, limit := g.settledCol(), g.Cols-1
+	if c <= g.Right {
+		limit = g.Right
+	}
+	g.MoveCursor(g.CursorR, min(c+n, limit))
 }
 
 func (g *grid) CursorBack(n int) {
 	n = saturateDelta(n, g.Cols)
-	g.MoveCursor(g.CursorR, g.settledCol()-n)
+	c := g.settledCol()
+	g.MoveCursor(g.CursorR, max(c-n, g.leftStop(c)))
+}
+
+// leftStop is the column a leftward move from c cannot pass: the left margin
+// when c is at or right of it, else column 0.
+func (g *grid) leftStop(c int) int {
+	if c >= g.Left {
+		return g.Left
+	}
+	return 0
+}
+
+// viewCol is the cursor column for code that treats a wrap parked on the last
+// column as "past the end" (CursorC == Cols) but must still see a wrap parked
+// on an inner right margin as that column.
+func (g *grid) viewCol() int {
+	if g.CursorC >= g.Cols && g.pendingInset > 0 {
+		return g.settledCol()
+	}
+	return g.CursorC
 }
 
 // settledCol is the cursor's real column, with the deferred-wrap state
@@ -195,7 +242,7 @@ func (g *grid) CursorBack(n int) {
 // (see resetPendingWrap), as xterm does.
 func (g *grid) settledCol() int {
 	if g.CursorC >= g.Cols {
-		return max(g.Cols-1, 0)
+		return max(g.Cols-1-g.pendingInset, 0)
 	}
 	return g.CursorC
 }
@@ -204,8 +251,11 @@ func (g *grid) settledCol() int {
 // DECSC (ESC 7) and CSI s. Subsequent SaveCursor calls overwrite.
 func (g *grid) SaveCursor() {
 	g.saved = savedCursor{
-		r:          g.CursorR,
-		c:          g.CursorC,
+		r: g.CursorR,
+		c: g.CursorC,
+
+		pendingInset: g.pendingInset,
+
 		fg:         g.CurFG,
 		bg:         g.CurBG,
 		attrs:      g.CurAttrs,
@@ -240,6 +290,7 @@ func (g *grid) RestoreCursor() {
 	g.markDirty(g.CursorR)
 	g.CursorR = clamp(g.saved.r, 0, g.Rows-1)
 	g.CursorC = clamp(g.saved.c, 0, g.Cols)
+	g.pendingInset = g.saved.pendingInset
 	g.markDirty(g.CursorR)
 	g.CurFG = g.saved.fg
 	g.CurBG = g.saved.bg

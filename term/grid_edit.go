@@ -333,37 +333,46 @@ func (g *grid) putCell(ch rune, clusterID uint16, w int) {
 		return
 	}
 	justWrapped := false
-	if !g.AutoWrap {
-		if g.CursorC >= g.Cols {
-			g.CursorC = g.Cols - 1
+	if g.CursorC >= g.Cols {
+		if g.AutoWrap {
+			g.wrapLine()
+			justWrapped = true
+		} else {
+			g.CursorC = g.settledCol()
 		}
-		if w == 2 && g.CursorC+1 >= g.Cols {
-			w = 1
-		}
-	} else if g.CursorC >= g.Cols {
-		g.RowWrapped[g.CursorR] = true
-		g.Newline()
-		g.CursorC = 0
-		justWrapped = true
+	}
+	// limit is one past the last column this glyph may fill: the right margin,
+	// or the page edge for a cursor already right of the margin.
+	limit := g.Cols
+	if g.CursorC <= g.Right {
+		limit = g.Right + 1
 	}
 
-	if g.AutoWrap && w == 2 && g.CursorC+1 >= g.Cols {
-		if justWrapped {
-			// Cols==1 (or a wrap that landed on the last column): no room
-			// for head plus continuation, and a second Newline would be
-			// spurious — narrow to one cell, as the no-autowrap path does.
+	if w == 2 && g.CursorC+1 >= limit {
+		switch {
+		case !g.AutoWrap, justWrapped:
+			// No room for head plus continuation, and after a wrap a second
+			// Newline would be spurious: narrow to one cell.
 			w = 1
-		} else {
-			if c := g.At(g.CursorR, g.CursorC); c != nil {
-				*c = blankCell(g.CurFG, g.CurBG, g.CurAttrs|attrWrapPad)
+		default:
+			// attrWrapPad tells reflow to drop the cell. It applies only where
+			// the wrap joins the two rows.
+			attrs := g.CurAttrs
+			if limit == g.Cols && g.Left == 0 {
+				attrs |= attrWrapPad
+			} else {
+				g.eraseWideAt(g.CursorR, g.CursorC)
 			}
-			g.RowWrapped[g.CursorR] = true
-			g.Newline()
-			g.CursorC = 0
-			if g.CursorC+1 >= g.Cols {
-				// The wrap landed roomless (Cols==1): narrowing here is
-				// what stops the continuation-less Width-2 head on the
-				// fresh-cursor path; a second Newline would be spurious.
+			if c := g.At(g.CursorR, g.CursorC); c != nil {
+				*c = blankCell(g.CurFG, g.CurBG, attrs)
+			}
+			// Park the wrap on this margin, then take it.
+			g.parkWrap(limit)
+			g.wrapLine()
+			limit = g.Right + 1
+			if g.CursorC+1 >= limit {
+				// The wrap landed roomless (a one-column page): narrowing
+				// here stops a Width-2 head with no continuation.
 				w = 1
 			}
 		}
@@ -407,16 +416,32 @@ func (g *grid) putCell(ch rune, clusterID uint16, w int) {
 	// a wide glyph to one cell.
 	g.lastGraphic, g.lastGraphicID, g.lastGraphicW = ch, clusterID, uint8(w)
 	g.CursorC += w
-	if !g.AutoWrap && g.CursorC >= g.Cols {
-		g.CursorC = g.Cols - 1
-	} else if g.CursorC > g.Cols {
-		// A wide glyph on a grid narrower than itself (a 1-column pane):
-		// the wide-char wrap above reset CursorC to 0 and w overshoots the
-		// grid width. Wrap-pending is encoded as CursorC == Cols exactly
-		// (settledCol collapses it), so an overflow must land on Cols, not
-		// past it — eraseInLine and friends key off the exact encoding.
-		g.CursorC = g.Cols
+	// >= also catches a wide glyph on a page narrower than itself, which
+	// overshoots limit. Wrap-pending is encoded as CursorC == Cols exactly.
+	if g.CursorC >= limit {
+		if g.AutoWrap {
+			g.parkWrap(limit)
+		} else {
+			g.CursorC = limit - 1
+		}
 	}
+}
+
+// parkWrap records a deferred wrap on column limit-1.
+func (g *grid) parkWrap(limit int) {
+	g.CursorC = g.Cols
+	g.pendingInset = g.Cols - limit
+}
+
+// wrapLine takes a deferred wrap: down one line and to the left margin. Only a
+// wrap from the last column to column 0 joins the two rows for reflow; across
+// inner margins the rows hold unrelated text outside the margins.
+func (g *grid) wrapLine() {
+	if g.pendingInset == 0 && g.Left == 0 {
+		g.RowWrapped[g.CursorR] = true
+	}
+	g.Newline()
+	g.CursorC = g.Left
 }
 
 // RepeatLast implements REP (CSI Ps b): write the last graphic character
@@ -474,7 +499,10 @@ func (g *grid) eraseWideAt(r, c int) {
 func (g *grid) Newline() {
 	switch {
 	case g.CursorR == g.Bottom:
-		g.scrollUpRegion(1)
+		// Outside the left/right margins the cursor stays and nothing scrolls.
+		if g.inColumnMargins() {
+			g.scrollUpRegion(1)
+		}
 	case g.CursorR+1 < g.Rows:
 		g.markDirty(g.CursorR)
 		g.CursorR++
@@ -488,25 +516,38 @@ func (g *grid) NextLine() {
 	g.Newline()
 }
 
-// CarriageReturn moves to column 0.
-func (g *grid) CarriageReturn() { g.CursorC = 0 }
+// CarriageReturn moves to the left margin. A cursor already left of the margin
+// goes to column 0, except under DECOM.
+func (g *grid) CarriageReturn() {
+	if g.OriginMode {
+		g.CursorC = g.Left
+		return
+	}
+	g.CursorC = g.leftStop(g.settledCol())
+}
 
 // Backspace moves cursor left one column. No erase.
 func (g *grid) Backspace() {
-	g.CursorC = max(g.settledCol()-1, 0)
+	c := g.settledCol()
+	g.CursorC = max(c-1, g.leftStop(c))
 }
 
 // Tab advances the cursor to the next tab stop. Scans TabStops from
 // CursorC+1; if no stop exists within the row, clamps to Cols-1.
 func (g *grid) Tab() {
 	g.CursorC = max(g.settledCol(), 0)
-	for c := g.CursorC + 1; c < g.Cols; c++ {
+	// The right margin stops a cursor that starts at or left of it.
+	last := g.Cols - 1
+	if g.CursorC <= g.Right {
+		last = g.Right
+	}
+	for c := g.CursorC + 1; c <= last; c++ {
 		if g.TabStops[c] {
 			g.CursorC = c
 			return
 		}
 	}
-	g.CursorC = g.Cols - 1
+	g.CursorC = last
 }
 
 // TabForward advances n tab stops. Implements CSI Ps I (CHT). n < 1 is
@@ -533,13 +574,18 @@ func (g *grid) TabBackward(n int) {
 	// Settle a pending wrap first, like Tab does: scanning from the raw
 	// CursorC == Cols starts one column too far right.
 	g.CursorC = max(g.settledCol(), 0)
+	// Under DECOM the left margin is the first stop.
+	first := 0
+	if g.OriginMode {
+		first = g.leftStop(g.CursorC)
+	}
 	for range n {
-		if g.CursorC <= 0 {
-			g.CursorC = 0
+		if g.CursorC <= first {
+			g.CursorC = first
 			return
 		}
 		moved := false
-		for c := g.CursorC - 1; c > 0; c-- {
+		for c := g.CursorC - 1; c > first; c-- {
 			if g.TabStops[c] {
 				g.CursorC = c
 				moved = true
@@ -547,7 +593,7 @@ func (g *grid) TabBackward(n int) {
 			}
 		}
 		if !moved {
-			g.CursorC = 0
+			g.CursorC = first
 			return
 		}
 	}
@@ -584,7 +630,7 @@ func (g *grid) ClearTabStop(all bool) {
 // the next glyph overwrites it instead of wrapping to the next row.
 func (g *grid) resetPendingWrap() {
 	if g.Cols > 0 && g.CursorC >= g.Cols {
-		g.CursorC = g.Cols - 1
+		g.CursorC = g.settledCol()
 	}
 }
 
@@ -807,7 +853,11 @@ func (g *grid) InsertLines(n int) {
 	if n <= 0 || !g.regionValid() {
 		return
 	}
-	if g.CursorR < g.Top || g.CursorR > g.Bottom {
+	if g.CursorR < g.Top || g.CursorR > g.Bottom || !g.inColumnMargins() {
+		return
+	}
+	if g.partialWidth() {
+		g.scrollColumns(g.CursorR, g.Bottom, n, true)
 		return
 	}
 	height := g.Bottom - g.CursorR + 1
@@ -840,7 +890,11 @@ func (g *grid) DeleteLines(n int) {
 	if n <= 0 || !g.regionValid() {
 		return
 	}
-	if g.CursorR < g.Top || g.CursorR > g.Bottom {
+	if g.CursorR < g.Top || g.CursorR > g.Bottom || !g.inColumnMargins() {
+		return
+	}
+	if g.partialWidth() {
+		g.scrollColumns(g.CursorR, g.Bottom, n, false)
 		return
 	}
 	height := g.Bottom - g.CursorR + 1
@@ -866,8 +920,8 @@ func (g *grid) DeleteLines(n int) {
 }
 
 // InsertChars implements CSI Ps @ (ICH): insert n blanks at the cursor,
-// shifting existing cells right within the row; cells past the right
-// margin are discarded. Blanks use current SGR bg/attrs. A shift can strand
+// shifting cells right up to the right margin; cells pushed past it are
+// discarded. No-op outside the left/right margins. Blanks use current SGR bg/attrs. A shift can strand
 // half a wide pair at the gap's right edge or leave a head without room for
 // its continuation at the margin; both degrade to blanks in their own
 // colors, like sanitizeWideEdges.
@@ -877,36 +931,39 @@ func (g *grid) InsertChars(n int) {
 	}
 	// At a pending wrap this acts on the last column (see resetPendingWrap).
 	g.resetPendingWrap()
-	if g.CursorC < 0 || g.CursorC >= g.Cols {
+	if g.CursorC < 0 || g.CursorC >= g.Cols || !g.inColumnMargins() {
 		return
 	}
-	width := g.Cols - g.CursorC
+	// edge is one past the right margin. Cells from there on do not move.
+	edge := g.Right + 1
+	width := edge - g.CursorC
 	if n > width {
 		n = width
 	}
 	g.eraseWideAt(g.CursorR, g.CursorC)
-	g.eraseWideAt(g.CursorR, g.Cols-1)
+	g.eraseWideAt(g.CursorR, edge-1)
 	row := g.row(g.CursorR)
 	if n < width {
-		copy(row[g.CursorC+n:], row[g.CursorC:g.Cols-n])
+		copy(row[g.CursorC+n:edge], row[g.CursorC:edge-n])
 	}
 	blank := blankCell(g.CurFG, g.CurBG, g.CurAttrs)
 	for c := g.CursorC; c < g.CursorC+n; c++ {
 		row[c] = blank
 	}
-	if g.CursorC+n < g.Cols {
+	if g.CursorC+n < edge {
 		if orphan := &row[g.CursorC+n]; orphan.Width == 0 && orphan.Ch == 0 {
 			*orphan = blankCell(orphan.FG, orphan.BG, orphan.Attrs)
 		}
 	}
-	if tail := &row[g.Cols-1]; tail.Width == 2 {
+	if tail := &row[edge-1]; tail.Width == 2 {
 		*tail = blankCell(tail.FG, tail.BG, tail.Attrs)
 	}
 	g.markDirty(g.CursorR)
 }
 
 // DeleteChars implements CSI Ps P (DCH): delete n cells at the cursor,
-// shifting cells from the right inward; blanks fill at the right edge.
+// shifting cells from the right margin inward; blanks fill at that margin.
+// No-op outside the left/right margins.
 // Stranded wide halves at the deletion point and at the end of the shifted
 // run degrade to blanks in their own colors.
 func (g *grid) DeleteChars(n int) {
@@ -915,28 +972,38 @@ func (g *grid) DeleteChars(n int) {
 	}
 	// At a pending wrap this acts on the last column (see resetPendingWrap).
 	g.resetPendingWrap()
-	if g.CursorC < 0 || g.CursorC >= g.Cols {
+	if g.CursorC < 0 || g.CursorC >= g.Cols || !g.inColumnMargins() {
 		return
 	}
-	width := g.Cols - g.CursorC
+	// edge is one past the right margin. Cells from there on do not move.
+	edge := g.Right + 1
+	width := edge - g.CursorC
 	if n > width {
 		n = width
 	}
 	g.eraseWideAt(g.CursorR, g.CursorC)
-	g.eraseWideAt(g.CursorR, g.CursorC+n)
+	if n < width {
+		g.eraseWideAt(g.CursorR, g.CursorC+n)
+	}
+	// A wide pair across the right margin cannot move: blank both halves.
+	if edge < g.Cols && g.row(g.CursorR)[edge-1].Width == 2 {
+		g.eraseWideAt(g.CursorR, edge-1)
+		cut := &g.row(g.CursorR)[edge-1]
+		*cut = blankCell(cut.FG, cut.BG, cut.Attrs)
+	}
 	row := g.row(g.CursorR)
 	if n < width {
-		copy(row[g.CursorC:], row[g.CursorC+n:g.Cols])
+		copy(row[g.CursorC:edge], row[g.CursorC+n:edge])
 	}
 	blank := blankCell(g.CurFG, g.CurBG, g.CurAttrs)
-	for c := g.Cols - n; c < g.Cols; c++ {
+	for c := edge - n; c < edge; c++ {
 		row[c] = blank
 	}
 	if orphan := &row[g.CursorC]; orphan.Width == 0 && orphan.Ch == 0 {
 		*orphan = blankCell(orphan.FG, orphan.BG, orphan.Attrs)
 	}
 	if n < width {
-		if tail := &row[g.Cols-n-1]; tail.Width == 2 {
+		if tail := &row[edge-n-1]; tail.Width == 2 {
 			*tail = blankCell(tail.FG, tail.BG, tail.Attrs)
 		}
 	}
