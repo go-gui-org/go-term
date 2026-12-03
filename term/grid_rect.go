@@ -9,8 +9,7 @@ package term
 // ScrnWipeRectangle (DECSERA) tests the PROTECTED bit.
 //
 // Coordinates arrive 1-based and are subject to origin mode (DECOM), like
-// CUP. Left/right margins (DECLRMM) are not implemented, so the horizontal
-// extent is always the full page width.
+// CUP: both axes then count from, and stop at, the margins.
 
 // SetProtection applies DECSCA (CSI Ps " q). Ps=1 protects the characters
 // written from here on; 0 and 2 (and anything unrecognized, per xterm's
@@ -43,8 +42,8 @@ type rect struct{ top, left, bottom, right int }
 
 // rectBounds resolves the Pt;Pl;Pb;Pr parameter quartet. Values are 1-based;
 // 0 (or a missing parameter) means the default — first row/column for the
-// top/left, last row/column for the bottom/right. Under origin mode rows are
-// relative to the scroll region and clipped to it, matching CUP.
+// top/left, last row/column for the bottom/right. Under origin mode rows and
+// columns are relative to the margins and clipped to them, matching CUP.
 //
 // ok is false when the area is degenerate — the second corner precedes the
 // first — which VT510 says the terminal ignores. Under the DECSACE stream
@@ -55,10 +54,8 @@ func (g *grid) rectBounds(pt, pl, pb, pr int, stream bool) (rect, bool) {
 	if g.Rows < 1 || g.Cols < 1 {
 		return rect{}, false
 	}
-	rowOrigin, rowLast := 0, g.Rows-1
-	if g.OriginMode && g.regionValid() {
-		rowOrigin, rowLast = g.Top, g.Bottom
-	}
+	rowOrigin, rowLast := g.rowExtent()
+	colOrigin, colLast := g.colExtent()
 	// A zero/absent parameter selects the extreme in that direction.
 	if pt == 0 {
 		pt = 1
@@ -70,13 +67,13 @@ func (g *grid) rectBounds(pt, pl, pb, pr int, stream bool) (rect, bool) {
 		pb = rowLast - rowOrigin + 1
 	}
 	if pr == 0 {
-		pr = g.Cols
+		pr = colLast - colOrigin + 1
 	}
 	r := rect{
 		top:    clamp(rowOrigin+pt-1, rowOrigin, rowLast),
-		left:   clamp(pl-1, 0, g.Cols-1),
+		left:   clamp(colOrigin+pl-1, colOrigin, colLast),
 		bottom: clamp(rowOrigin+pb-1, rowOrigin, rowLast),
-		right:  clamp(pr-1, 0, g.Cols-1),
+		right:  clamp(colOrigin+pr-1, colOrigin, colLast),
 	}
 	if r.top > r.bottom {
 		return rect{}, false
@@ -85,6 +82,22 @@ func (g *grid) rectBounds(pt, pl, pb, pr int, stream bool) (rect, bool) {
 		return rect{}, false
 	}
 	return r, true
+}
+
+// rowExtent returns the first and last row that rectangle coordinates address.
+func (g *grid) rowExtent() (first, last int) {
+	if g.OriginMode && g.regionValid() {
+		return g.Top, g.Bottom
+	}
+	return 0, g.Rows - 1
+}
+
+// colExtent is rowExtent for columns.
+func (g *grid) colExtent() (first, last int) {
+	if g.OriginMode {
+		return g.Left, g.Right
+	}
+	return 0, g.Cols - 1
 }
 
 // rowSpan returns the [from,to) column span an operation covers on row r.
@@ -96,13 +109,14 @@ func (g *grid) rowSpan(rc rect, r int, stream bool) (from, to int) {
 	if !stream || rc.top == rc.bottom {
 		return rc.left, rc.right + 1
 	}
+	first, last := g.colExtent()
 	switch r {
 	case rc.top:
-		return rc.left, g.Cols
+		return rc.left, last + 1
 	case rc.bottom:
-		return 0, rc.right + 1
+		return first, rc.right + 1
 	default:
-		return 0, g.Cols
+		return first, last + 1
 	}
 }
 
@@ -323,10 +337,8 @@ func (g *grid) CopyRect(pts, pls, pbs, prs, ptd, pld int) {
 	// The destination corner resolves through the same origin-mode rules, but
 	// it is a point, not an extent: a bare rectBounds call would clamp it into
 	// a rectangle and hide an off-page corner.
-	rowOrigin, rowLast := 0, g.Rows-1
-	if g.OriginMode && g.regionValid() {
-		rowOrigin, rowLast = g.Top, g.Bottom
-	}
+	rowOrigin, rowLast := g.rowExtent()
+	colOrigin, colLast := g.colExtent()
 	if ptd == 0 {
 		ptd = 1
 	}
@@ -334,11 +346,11 @@ func (g *grid) CopyRect(pts, pls, pbs, prs, ptd, pld int) {
 		pld = 1
 	}
 	dstTop := clamp(rowOrigin+ptd-1, rowOrigin, rowLast)
-	dstLeft := clamp(pld-1, 0, g.Cols-1)
+	dstLeft := clamp(colOrigin+pld-1, colOrigin, colLast)
 
 	// Clip the copied extent to whatever fits below/right of the destination.
 	rows := min(src.bottom-src.top+1, rowLast-dstTop+1)
-	cols := min(src.right-src.left+1, g.Cols-dstLeft)
+	cols := min(src.right-src.left+1, colLast-dstLeft+1)
 	if rows <= 0 || cols <= 0 {
 		return
 	}

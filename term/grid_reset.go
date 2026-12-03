@@ -38,8 +38,9 @@ func (g *grid) SoftReset() {
 	g.AppKeypad = false
 	g.saved = savedCursor{}
 
-	// Scroll region back to the full screen.
+	// Scroll region back to the full screen, DECLRMM off.
 	g.Top, g.Bottom = 0, g.Rows-1
+	g.SetLRMode(false)
 
 	// A synchronized-update block open at reset time would suppress repaints
 	// indefinitely; end it so the screen is live again.
@@ -73,6 +74,7 @@ func (g *grid) ScreenAlignment() {
 		g.RowWrapped[r] = false
 	}
 	g.Top, g.Bottom = 0, g.Rows-1
+	g.resetColumnMargins()
 	g.CursorR, g.CursorC = 0, 0
 	g.markAllDirty()
 }
@@ -112,6 +114,7 @@ func (g *grid) SetColumnMode(cols int) {
 	// does not resize here — the widget restores the window-derived width on
 	// its next frame — so reset the region unconditionally.
 	g.Top, g.Bottom = 0, g.Rows-1
+	g.resetColumnMargins()
 	g.CursorR, g.CursorC = 0, 0
 	g.markAllDirty()
 }

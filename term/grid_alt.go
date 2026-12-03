@@ -31,6 +31,8 @@ type altSavedScreen struct {
 	originMode       bool
 	insertMode       bool
 	top, bottom      int
+	left, right      int
+	pendingInset     int
 	saved            savedCursor
 	// graphics is the main screen's image list, parked here while the alt
 	// screen is up (occludeMaxR is its matching occlusion bound). Images
@@ -77,6 +79,9 @@ func (g *grid) EnterAlt() {
 		autoWrap:     g.AutoWrap,
 		originMode:   g.OriginMode,
 		insertMode:   g.InsertMode,
+		left:         g.Left,
+		right:        g.Right,
+		pendingInset: g.pendingInset,
 		top:          g.Top,
 		bottom:       g.Bottom,
 		saved:        g.saved,
@@ -109,6 +114,7 @@ func (g *grid) EnterAlt() {
 	g.OriginMode = false
 	g.InsertMode = false
 	g.Top, g.Bottom = 0, g.Rows-1
+	g.Left, g.Right, g.pendingInset = 0, g.Cols-1, 0
 	g.saved = savedCursor{}
 	g.AltActive = true
 	g.ResetView()
@@ -164,6 +170,11 @@ func (g *grid) ExitAlt() {
 	if g.Top < 0 || g.Bottom >= g.Rows || g.Top > g.Bottom {
 		g.Top, g.Bottom = 0, g.Rows-1
 	}
+	g.Left, g.Right = g.mainSaved.left, g.mainSaved.right
+	if g.Left < 0 || g.Right >= g.Cols || g.Left > g.Right {
+		g.Left, g.Right = 0, g.Cols-1
+	}
+	g.pendingInset = g.mainSaved.pendingInset
 	g.saved = g.mainSaved.saved
 	// Images the alt screen placed die with it; the main screen's come back.
 	g.Graphics = g.mainSaved.graphics

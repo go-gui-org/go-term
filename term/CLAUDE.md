@@ -48,6 +48,16 @@ Supports a modern xterm/kitty-compatible subset:
   insert and delete (EL, ED, ECH, ICH, DCH) go further: `grid.resetPendingWrap`
   cancels the wrap and puts the cursor on the last column, as xterm's
   `ResetWrap` does.
+- Left/right margins (`grid_margins.go`). `grid.Left`/`Right` are always valid
+  and span the page while DECLRMM (`CSI ?69h`) is off. A wrap deferred on an
+  inner right margin keeps the `CursorC == Cols` encoding and records the column
+  in `grid.pendingInset`, which has a meaning only while that encoding holds.
+  Read the column with `settledCol`, or with `viewCol` where a full-width
+  pending wrap must stay "past the end". A scroll with partial width
+  (`grid.scrollColumns`) copies cells instead of rotating rows, never feeds
+  scrollback, clears `RowWrapped` and drops every image that touches the area. A
+  wrap across inner margins does not set `RowWrapped`. Resize, RIS, DECSTR,
+  DECALN and DECCOLM restore full width. DECIC/DECDC are not implemented.
 - `RowWrapped` must be cleared on every row an erase blanks whole (ED 0/1, and
   the cursor row on EL 0 and on ECH up to the right edge). A stale flag makes
   the next `Resize` join the blank row onto the next one as a single logical
@@ -80,8 +90,9 @@ Supports a modern xterm/kitty-compatible subset:
   so selection copy and search are unaffected (`maskGlyph` in `widget_draw.go`
   hides the glyph).
 - CSI: cursor movement and positioning, erase in line/display, scroll regions
-  (DECSTBM), IND/RI/NEL, IL/DL/ICH/DCH/SU/SD, DECSCUSR (cursor shape/blink), DA1
-  (advertises Sixel via extension 4: `CSI ?1;2;4c`), DA2, XTVERSION (`CSI > q` →
+  (DECSTBM), left/right margins (DECLRMM/DECSLRM, below), IND/RI/NEL,
+  IL/DL/ICH/DCH/SU/SD, DECSCUSR (cursor shape/blink), DA1 (advertises Sixel via
+  extension 4: `CSI ?1;2;4c`), DA2, XTVERSION (`CSI > q` →
   `DCS >| go-term ver ST`, or `DCS >| <Cfg.Identity> <Cfg.IdentityVersion> ST`
   when set), XTWINOPS reports (`CSI 11 t` state → `1 t`, `CSI 13 t` position →
   `3;0;0t`, `CSI 14 t`/`CSI 15 t` pixel sizes, `CSI 16 t` cell size,

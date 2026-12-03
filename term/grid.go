@@ -529,6 +529,18 @@ type grid struct {
 	CursorR   int
 	CursorC   int
 
+	// LRMode is DECLRMM (DEC ?69). While it is set, DECSLRM can move Left and
+	// Right, the 0-based inclusive column margins. While it is clear they are
+	// always 0 and Cols-1, so margin-aware code needs no mode test.
+	LRMode      bool
+	Left, Right int
+
+	// pendingInset says on which column a deferred wrap (CursorC == Cols) is
+	// parked: Cols-1-pendingInset. It is 0 for the last column and positive for
+	// a wrap parked on an inner right margin. It has a meaning only while
+	// CursorC == Cols, so any other cursor write cancels it.
+	pendingInset int
+
 	// BellCount is incremented each time the terminal receives BEL (0x07).
 	// The widget watches for changes to trigger a visual flash.
 	BellCount uint64
@@ -1004,6 +1016,7 @@ func newGrid(rows, cols int) *grid {
 		CursorColor:   defaultColor,
 		Top:           0,
 		Bottom:        rows - 1,
+		Right:         cols - 1,
 		Theme:         DefaultTheme,
 		baseTheme:     DefaultTheme,
 		links:         make(map[uint16]string),
@@ -1201,12 +1214,15 @@ func (g *grid) translateRune(ch rune) rune {
 }
 
 // ReverseIndex moves the cursor up one row, scrolling the region down
-// when at Top. Above Top (outside region) the cursor moves up without
+// when at Top. At Top with the cursor outside the left/right margins it does
+// nothing. Above Top (outside region) the cursor moves up without
 // scrolling. Implements ESC M (RI).
 func (g *grid) ReverseIndex() {
 	switch {
 	case g.CursorR == g.Top:
-		g.scrollDownRegion(1)
+		if g.inColumnMargins() {
+			g.scrollDownRegion(1)
+		}
 	case g.CursorR > 0:
 		g.markDirty(g.CursorR)
 		g.CursorR--

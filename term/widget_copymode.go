@@ -46,7 +46,7 @@ func (t *Term) enterCopyMode(w *gui.Window) {
 		// coordinates so it stays put as the viewport moves.
 		t.copy.cursor = contentPos{
 			Row: g.Scrollback.Len() + g.CursorR,
-			Col: g.CursorC,
+			Col: g.viewCol(),
 		}
 		t.clampCopyCursor()
 	}()

@@ -235,9 +235,10 @@ func (t *Term) drawIME(ds *drawState) {
 		!g.viewLive() {
 		return
 	}
-	startX := t.colX(g.CursorC)
+	curC := g.viewCol()
+	startX := t.colX(curC)
 	rowY := t.rowY(g.CursorR, ds.renderYOff)
-	stripW := t.colX(g.CursorC+totalCols) - startX
+	stripW := t.colX(curC+totalCols) - startX
 	stripH := t.rowY(g.CursorR+1, ds.renderYOff) - rowY
 
 	// DECSCNM-aware: the composition strip sits on top of terminal cells, so
@@ -251,13 +252,13 @@ func (t *Term) drawIME(ds *drawState) {
 
 	// Column of the clause edges, found in the glyph loop below so the strip
 	// is walked once.
-	selC0, selC1 := g.CursorC, g.CursorC
+	selC0, selC1 := curC, curC
 
 	// Column-accurate rather than accumulating a fractional advance: each
 	// composition glyph starts on a snapped cell origin, like the text pass.
 	// Each rune gets its own cell box, as committed text does, so a CJK
 	// pre-edit glyph is drawn at the size it will have once committed.
-	col := g.CursorC
+	col := curC
 	for i, r := range runes {
 		if i == selStart {
 			selC0 = col
@@ -280,11 +281,11 @@ func (t *Term) drawIME(ds *drawState) {
 	}
 	// Thin rule either side of the clause, thick rule under it. Each edge is
 	// a snapped column origin, so the three rules tile with no seam.
-	if selC0 > g.CursorC {
+	if selC0 > curC {
 		t.drawUnderlineDecor(ds.dc, startX, rowY, t.colX(selC0)-startX, ulSingle, cs.Color)
 	}
 	t.drawIMEClauseRule(ds.dc, t.colX(selC0), rowY, t.spanW(selC0, selC1), cs.Color)
-	if end := g.CursorC + totalCols; selC1 < end {
+	if end := curC + totalCols; selC1 < end {
 		t.drawUnderlineDecor(ds.dc, t.colX(selC1), rowY, t.spanW(selC1, end), ulSingle, cs.Color)
 	}
 }
@@ -325,13 +326,14 @@ func (t *Term) drawCursor(ds *drawState) {
 	if t.cursorBlinkOff(ds.now) {
 		return
 	}
-	cc := g.CursorC
+	curC := g.viewCol()
+	cc := curC
 	if ds.imeComposing {
 		colOffset := 0
 		for i := range ds.imeCursor {
 			colOffset += ds.imeWidths[i]
 		}
-		cc = g.CursorC + colOffset
+		cc = curC + colOffset
 	}
 	if cc >= ds.cols {
 		cc = ds.cols - 1
@@ -343,7 +345,7 @@ func (t *Term) drawCursor(ds *drawState) {
 	if cr := g.CursorR; cr >= 0 && cr < ds.renderRows && ds.bidiV2LRows[cr] != nil {
 		if !ds.imeComposing {
 			for v, l := range ds.bidiV2LRows[cr] {
-				if l == g.CursorC {
+				if l == curC {
 					cc = v
 					break
 				}
@@ -352,7 +354,7 @@ func (t *Term) drawCursor(ds *drawState) {
 	}
 
 	cursorCell := cell{Ch: ' '}
-	if cell := g.At(g.CursorR, g.CursorC); cell != nil {
+	if cell := g.At(g.CursorR, curC); cell != nil {
 		// Masked like the fg pass: a block cursor redraws the glyph beneath
 		// it, which would otherwise expose a concealed character.
 		cursorCell = maskGlyph(*cell, ds.blinkOff)
