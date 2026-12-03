@@ -921,10 +921,8 @@ func (g *grid) DeleteLines(n int) {
 
 // InsertChars implements CSI Ps @ (ICH): insert n blanks at the cursor,
 // shifting cells right up to the right margin; cells pushed past it are
-// discarded. No-op outside the left/right margins. Blanks use current SGR bg/attrs. A shift can strand
-// half a wide pair at the gap's right edge or leave a head without room for
-// its continuation at the margin; both degrade to blanks in their own
-// colors, like sanitizeWideEdges.
+// discarded. No-op outside the left/right margins. Blanks use current SGR
+// bg/attrs.
 func (g *grid) InsertChars(n int) {
 	if n <= 0 || g.CursorR < 0 || g.CursorR >= g.Rows {
 		return
@@ -934,38 +932,13 @@ func (g *grid) InsertChars(n int) {
 	if g.CursorC < 0 || g.CursorC >= g.Cols || !g.inColumnMargins() {
 		return
 	}
-	// edge is one past the right margin. Cells from there on do not move.
-	edge := g.Right + 1
-	width := edge - g.CursorC
-	if n > width {
-		n = width
-	}
-	g.eraseWideAt(g.CursorR, g.CursorC)
-	g.eraseWideAt(g.CursorR, edge-1)
-	row := g.row(g.CursorR)
-	if n < width {
-		copy(row[g.CursorC+n:edge], row[g.CursorC:edge-n])
-	}
-	blank := blankCell(g.CurFG, g.CurBG, g.CurAttrs)
-	for c := g.CursorC; c < g.CursorC+n; c++ {
-		row[c] = blank
-	}
-	if g.CursorC+n < edge {
-		if orphan := &row[g.CursorC+n]; orphan.Width == 0 && orphan.Ch == 0 {
-			*orphan = blankCell(orphan.FG, orphan.BG, orphan.Attrs)
-		}
-	}
-	if tail := &row[edge-1]; tail.Width == 2 {
-		*tail = blankCell(tail.FG, tail.BG, tail.Attrs)
-	}
+	g.insertCells(g.CursorR, g.CursorC, n)
 	g.markDirty(g.CursorR)
 }
 
 // DeleteChars implements CSI Ps P (DCH): delete n cells at the cursor,
 // shifting cells from the right margin inward; blanks fill at that margin.
 // No-op outside the left/right margins.
-// Stranded wide halves at the deletion point and at the end of the shifted
-// run degrade to blanks in their own colors.
 func (g *grid) DeleteChars(n int) {
 	if n <= 0 || g.CursorR < 0 || g.CursorR >= g.Rows {
 		return
@@ -975,37 +948,95 @@ func (g *grid) DeleteChars(n int) {
 	if g.CursorC < 0 || g.CursorC >= g.Cols || !g.inColumnMargins() {
 		return
 	}
+	g.deleteCells(g.CursorR, g.CursorC, n)
+	g.markDirty(g.CursorR)
+}
+
+// InsertColumns implements CSI Pn ' } (DECIC): ICH at the cursor column on every
+// row of the scroll region. The cursor does not move.
+func (g *grid) InsertColumns(n int) { g.shiftColumns(n, true) }
+
+// DeleteColumns implements CSI Pn ' ~ (DECDC): DCH at the cursor column on every
+// row of the scroll region. The cursor does not move.
+func (g *grid) DeleteColumns(n int) { g.shiftColumns(n, false) }
+
+// shiftColumns is the body of DECIC and DECDC. No-op when the cursor is outside
+// the scroll region or the left/right margins. Nothing enters scrollback. Images
+// that touch the shifted area are removed, because part of one cannot move.
+func (g *grid) shiftColumns(n int, insert bool) {
+	if n <= 0 || !g.regionValid() || g.Cols < 1 {
+		return
+	}
+	// Test the position before resetPendingWrap, so that a no-op keeps a pending
+	// wrap.
+	if g.CursorR < g.Top || g.CursorR > g.Bottom || !g.inColumnMargins() {
+		return
+	}
+	g.resetPendingWrap()
+	if g.CursorC < 0 {
+		return
+	}
+	for r := g.Top; r <= g.Bottom; r++ {
+		if insert {
+			g.insertCells(r, g.CursorC, n)
+		} else {
+			g.deleteCells(r, g.CursorC, n)
+		}
+		// The text of the row changes in part, so it no longer continues into
+		// the next one.
+		g.RowWrapped[r] = false
+	}
+	if len(g.Graphics) != 0 {
+		g.dropGraphicsInArea(g.Top, g.Bottom, g.CursorC, g.Right+1)
+	}
+	g.markAllDirty()
+}
+
+// insertCells inserts n blanks at column c of row r and shifts cells right up to
+// the right margin. The caller guarantees n > 0 and 0 <= c <= g.Right.
+func (g *grid) insertCells(r, c, n int) {
 	// edge is one past the right margin. Cells from there on do not move.
 	edge := g.Right + 1
-	width := edge - g.CursorC
-	if n > width {
-		n = width
-	}
-	g.eraseWideAt(g.CursorR, g.CursorC)
-	if n < width {
-		g.eraseWideAt(g.CursorR, g.CursorC+n)
-	}
-	// A wide pair across the right margin cannot move: blank both halves.
-	if edge < g.Cols && g.row(g.CursorR)[edge-1].Width == 2 {
-		g.eraseWideAt(g.CursorR, edge-1)
-		cut := &g.row(g.CursorR)[edge-1]
-		*cut = blankCell(cut.FG, cut.BG, cut.Attrs)
-	}
-	row := g.row(g.CursorR)
-	if n < width {
-		copy(row[g.CursorC:edge], row[g.CursorC+n:edge])
-	}
+	n = min(n, edge-c)
+	row := g.row(r)
+	// Blank each wide pair that the shift cuts: at the insert point, at the first
+	// cell pushed out and at the margin. A pair that moves whole survives.
+	splitPair(row, c)
+	splitPair(row, edge-n)
+	splitPair(row, edge)
+	copy(row[c+n:edge], row[c:edge-n])
 	blank := blankCell(g.CurFG, g.CurBG, g.CurAttrs)
-	for c := edge - n; c < edge; c++ {
-		row[c] = blank
+	for i := c; i < c+n; i++ {
+		row[i] = blank
 	}
-	if orphan := &row[g.CursorC]; orphan.Width == 0 && orphan.Ch == 0 {
-		*orphan = blankCell(orphan.FG, orphan.BG, orphan.Attrs)
+}
+
+// deleteCells deletes n cells at column c of row r, shifts cells left from the
+// right margin and blanks the cells exposed there. The caller guarantees n > 0
+// and 0 <= c <= g.Right.
+func (g *grid) deleteCells(r, c, n int) {
+	edge := g.Right + 1
+	n = min(n, edge-c)
+	row := g.row(r)
+	// As in insertCells, with the second cut after the last deleted cell.
+	splitPair(row, c)
+	splitPair(row, c+n)
+	splitPair(row, edge)
+	copy(row[c:edge], row[c+n:edge])
+	blank := blankCell(g.CurFG, g.CurBG, g.CurAttrs)
+	for i := edge - n; i < edge; i++ {
+		row[i] = blank
 	}
-	if n < width {
-		if tail := &row[edge-n-1]; tail.Width == 2 {
-			*tail = blankCell(tail.FG, tail.BG, tail.Attrs)
-		}
+}
+
+// splitPair blanks both halves of a wide pair that straddles the boundary before
+// column c. Each half keeps its own colors, like sanitizeWideEdges.
+func splitPair(row []cell, c int) {
+	if c <= 0 || c >= len(row) || row[c-1].Width != 2 ||
+		row[c].Width != 0 || row[c].Ch != 0 {
+		return
 	}
-	g.markDirty(g.CursorR)
+	for i := c - 1; i <= c; i++ {
+		row[i] = blankCell(row[i].FG, row[i].BG, row[i].Attrs)
+	}
 }

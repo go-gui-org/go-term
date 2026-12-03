@@ -57,7 +57,9 @@ Supports a modern xterm/kitty-compatible subset:
   (`grid.scrollColumns`) copies cells instead of rotating rows, never feeds
   scrollback, clears `RowWrapped` and drops every image that touches the area. A
   wrap across inner margins does not set `RowWrapped`. Resize, RIS, DECSTR,
-  DECALN and DECCOLM restore full width. DECIC/DECDC are not implemented.
+  DECALN and DECCOLM restore full width. DECIC/DECDC (`CSI Pn ' }` / `' ~`) run
+  the ICH/DCH row shift (`insertCells`/`deleteCells`) on each row of the scroll
+  region.
 - `RowWrapped` must be cleared on every row an erase blanks whole (ED 0/1, and
   the cursor row on EL 0 and on ECH up to the right edge). A stale flag makes
   the next `Resize` join the blank row onto the next one as a single logical
