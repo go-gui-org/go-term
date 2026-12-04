@@ -11,12 +11,7 @@ policy live in `CONTRIBUTING.md`.
 
 ## Common commands
 
-Standard `go build`/`test`/`vet`/`mod tidy` apply. The non-obvious ones:
-
 ```bash
-# Run the demo window
-cd examples/falcon && go run .
-
 # Run the replay-style emulator checks only
 go test ./term -run EmulatorReplay
 ```
@@ -27,15 +22,6 @@ Capture and replay procedures — `.gtr` session recording (`--record`/`--replay
 `Cmd+Shift+R`), the `gotermrec` CLI, and the `GOTERM_CAPTURE` raw byte tee —
 live in the `capture-terminal-bug` skill. Prefer a `.gtr` recording for anything
 a user should be able to produce and send you.
-
-### Measuring input latency
-
-`GOTERM_LATENCY=1 go run .` in `examples/falcon` logs percentiles every 25
-keystrokes, splitting keystroke-to-frame into the child's echo round-trip and
-go-term's own scheduling + paint. See `term/latency.go` for what each span
-covers. It stops at the end of `onDraw`: GPU submit, compositor and vsync are
-not observable in-process, so compare against an external measurement (a 240 fps
-camera) before concluding the widget is at fault.
 
 There are automated tests for the grid, parser, PTY, widget helpers, and
 replay-style emulator behavior. The widget itself is still partly GUI-bound, so
@@ -79,59 +65,15 @@ input) lives in `term/CLAUDE.md`, loaded when working under `term/`.
 - One PTY reader goroutine, started in `term.New`.
 - `Grid.Mu` is the single lock. The reader goroutine takes it to feed the
   parser; `OnDraw` takes it to read cells. Never hold it across a go-gui call.
-- After feeding bytes, the reader calls `win.QueueCommand(...)` to schedule a
+- After feeding bytes, the reader calls `t.queueCommand(...)` to schedule a
   redraw on the main thread. **Never touch `*gui.Window` state directly from the
-  reader goroutine** — `QueueCommand` is the only thread-safe path.
+  reader goroutine** — `Term.queueCommand` is the only thread-safe path.
 
 ## Conventions
 
 - Comments wrap at ~90 columns.
-- Public API in `term/` is small on purpose: `Cfg`, `Term`, `NamedTheme`,
-  `Theme` (incl. `Theme.IsDark`, which an embedder needs to match its own chrome
-  to the pane), `BellMode`, `New`, `View`, `Close`, `Cwd`, `SetTheme`, `Rows`,
-  `Cols`, `Write`, `SendInput`, `PID`, `Alive`, `SetFocused`,
-  `HandleWindowEvent`, `StartRecording`/`StopRecording`/`Recording`,
-  `NewReplay`/`ReplayCfg`, plus `Shortcuts`/`ShortcutInfo` (display metadata for
-  help overlays) and
-  `Action`/`KeyMap`/`SetKeyBindings`/`KeyBindings`/`ParseAction` (rebindable
-  Term-level shortcuts), and the live setters a config reload needs —
-  `SetTextStyle`, `SetScrollbackRows`, `SetBellMode`, `SetScrollbarWidth`,
-  `SetMiddleClickPaste`, `SetMinimumContrast`, `SetNotifyAfter`, plus
-  `CursorStyle` (`CursorStyleBlock`/`Underline`/`Bar`) with
-  `SetCursorStyle`/`SetCursorBlink`/`SetCursorLocked` — the cursor appearance a
-  config file drives. Style and blink are _defaults_ (what `reset` restores),
-  never draw-time overrides; the lock is the separate axis that decides whether
-  a child's DECSCUSR is honored, and it is enforced in `ApplyDECSCUSR` so the
-  draw path and DECRQSS stay in agreement, plus `FocusID` (pane identity for
-  click routing) and the font-zoom quartet
-  `AdjustFontSize`/`SetFontSize`/`ResetFontSize`/`FontSize`, plus
-  `ActivityKind`/`Cfg.OnActivity` — the pane-event tap a tab bar needs for its
-  bell and command-result indicators (bells and OSC 133 command ends only;
-  screen output is deliberately not reported — see the type's doc), plus
-  `InputKind`/`Cfg.OnInput`/`SendInput` — the symmetric input tap and injection
-  pair a pane manager needs to mirror keys and pastes to sibling panes
-  (`term/workspace` broadcast mode). What the tap hands out, `SendInput` takes
-  back in; keep them symmetric, and keep the per-kind encoding rules in
-  `SendInput` rather than in the embedder, plus
-  `ProgramStatus`/`ProgramState`/`Term.ProgramStatus`/`Cfg.OnProgramStatus` —
-  the OSC 7501 record set a tab bar reads for its working/blocked/done markers.
-  The hook is coalesced and carries no data; the snapshot is the only read path,
-  so the grid's record store never leaks out. Keep it that way; add unexported
-  helpers freely. The recording _format_ stays in `internal/recfmt` precisely so
-  it never becomes public API.
-- User settings (fonts, theme, terminal settings, keybindings) are parsed and
-  applied by `term/workspace`, never by `term/` — `term.Cfg` has no
-  serialization. `term/workspace/config.go` owns the INI; the settings it
-  resolves ride on the workspace's effective `Cfg` (see `termOpts`), so panes,
-  tabs, and restore all build from one object. `docs/config.md` is the
-  user-facing reference and must be updated with any new key.
-- Keyboard shortcuts resolve through the binding table in `shortcuts.go`
-  (`defaultBindings`/`mergeBindings`), which is the single source of truth for
-  both matching and the help overlay. The table decides only _whether a chord
-  matched_; conditional passthrough to the child (no-selection Ctrl+C,
-  alt-screen PageUp) stays in the handlers. `Cfg.KeyBindings` seeds it,
-  `SetKeyBindings` replaces it — both via `mergeBindings`, so they can't
-  diverge.
+- Before you change the `term/` public API, user settings or keyboard shortcuts,
+  read the "API and configuration conventions" section of `term/CLAUDE.md`.
 - Performance target: reduce heap allocations. The OnDraw hot path must not
   allocate per cell — keep `string(rune)` conversions and slice growth out of
   the inner loop if perf work begins.

@@ -374,10 +374,10 @@ this pane's viewport.
 `Term.SendInput` is the receiving half of that tap and the only place the
 per-kind replay rules live: `InputKey` bytes go through verbatim, `InputPaste`
 text is re-wrapped for the receiver's own `?2004` state. Both snap the pane to
-live first, matching local typing — a mirrored keystroke that left a
-scrolled-back pane frozen was the first bug this pairing produced. `SendInput`
-shares `writeRaw` with `writeBytes` but skips the tap, which is what stops two
-panes mirroring to each other from looping.
+live first, matching local typing, so a mirrored keystroke never leaves a
+scrolled-back pane frozen. `SendInput` shares `writeRaw` with `writeBytes` but
+skips the tap, which is what stops two panes mirroring to each other from
+looping.
 
 The widget claims focus via `IDFocus` set to a unique per-Term `focusID` on its
 outer `gui.Column`. In multi-Term windows the pane manager calls `SetFocused` to
@@ -389,4 +389,62 @@ not yet held it since the last `SetFocused` change, or when focus is empty. Once
 it has held focus, a move to another widget (a click on a `gui.Input`) is a
 yield: the pane stops reasserting and draws as unfocused (`ownsKeys`) until
 focus comes back by a click (`claimFocusOnPress`) or `SetFocused`. Use
-`ownsKeys`, not `t.focused`, for "is the user typing here?" (#323).
+`ownsKeys`, not `t.focused`, for "is the user typing here?".
+
+## API and configuration conventions
+
+- Public API in `term/` is small on purpose: `Cfg`, `Term`, `NamedTheme`,
+  `Theme` (incl. `Theme.IsDark`, which an embedder needs to match its own chrome
+  to the pane), `BellMode`, `New`, `View`, `Close`, `Cwd`, `SetTheme`, `Rows`,
+  `Cols`, `Write`, `SendInput`, `PID`, `Alive`, `SetFocused`,
+  `HandleWindowEvent`, `StartRecording`/`StopRecording`/`Recording`,
+  `NewReplay`/`ReplayCfg`, plus `Shortcuts`/`ShortcutInfo` (display metadata for
+  help overlays) and
+  `Action`/`KeyMap`/`SetKeyBindings`/`KeyBindings`/`ParseAction` (rebindable
+  Term-level shortcuts), and the live setters a config reload needs —
+  `SetTextStyle`, `SetScrollbackRows`, `SetBellMode`, `SetScrollbarWidth`,
+  `SetMiddleClickPaste`, `SetMinimumContrast`, `SetNotifyAfter`, plus
+  `CursorStyle` (`CursorStyleBlock`/`Underline`/`Bar`) with
+  `SetCursorStyle`/`SetCursorBlink`/`SetCursorLocked` — the cursor appearance a
+  config file drives. Style and blink are _defaults_ (what `reset` restores),
+  never draw-time overrides; the lock is the separate axis that decides whether
+  a child's DECSCUSR is honored, and it is enforced in `ApplyDECSCUSR` so the
+  draw path and DECRQSS stay in agreement, plus `FocusID` (pane identity for
+  click routing) and the font-zoom quartet
+  `AdjustFontSize`/`SetFontSize`/`ResetFontSize`/`FontSize`, plus
+  `ActivityKind`/`Cfg.OnActivity` — the pane-event tap a tab bar needs for its
+  bell and command-result indicators (bells and OSC 133 command ends only;
+  screen output is deliberately not reported — see the type's doc), plus
+  `InputKind`/`Cfg.OnInput`/`SendInput` — the symmetric input tap and injection
+  pair a pane manager needs to mirror keys and pastes to sibling panes
+  (`term/workspace` broadcast mode). What the tap hands out, `SendInput` takes
+  back in; keep them symmetric, and keep the per-kind encoding rules in
+  `SendInput` rather than in the embedder, plus
+  `ProgramStatus`/`ProgramState`/`Term.ProgramStatus`/`Cfg.OnProgramStatus` —
+  the OSC 7501 record set a tab bar reads for its working/blocked/done markers.
+  The hook is coalesced and carries no data; the snapshot is the only read path,
+  so the grid's record store never leaks out. Keep it that way; add unexported
+  helpers freely. The recording _format_ stays in `internal/recfmt` precisely so
+  it never becomes public API.
+- User settings (fonts, theme, terminal settings, keybindings) are parsed and
+  applied by `term/workspace`, never by `term/` — `term.Cfg` has no
+  serialization. `term/workspace/config.go` owns the INI; the settings it
+  resolves ride on the workspace's effective `Cfg` (see `termOpts`), so panes,
+  tabs, and restore all build from one object. `docs/config.md` is the
+  user-facing reference and must be updated with any new key.
+- Keyboard shortcuts resolve through the binding table in `shortcuts.go`
+  (`defaultBindings`/`mergeBindings`), which is the single source of truth for
+  both matching and the help overlay. The table decides only _whether a chord
+  matched_; conditional passthrough to the child (no-selection Ctrl+C,
+  alt-screen PageUp) stays in the handlers. `Cfg.KeyBindings` seeds it,
+  `SetKeyBindings` replaces it — both via `mergeBindings`, so they can't
+  diverge.
+
+## Measuring input latency
+
+`GOTERM_LATENCY=1 go run .` in `examples/falcon` logs percentiles every 25
+keystrokes, splitting keystroke-to-frame into the child's echo round-trip and
+go-term's own scheduling + paint. See `term/latency.go` for what each span
+covers. It stops at the end of `onDraw`: GPU submit, compositor and vsync are
+not observable in-process, so compare against an external measurement (a 240 fps
+camera) before concluding the widget is at fault.
