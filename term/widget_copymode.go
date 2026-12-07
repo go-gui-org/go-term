@@ -36,6 +36,7 @@ func (t *Term) enterCopyMode(w *gui.Window) {
 		g := t.grid
 		g.Mu.Lock()
 		defer g.Mu.Unlock()
+		t.rebaseContentPos()
 		g.ViewFrozen = true
 		// The copy bar reserves whole rows off the top of the canvas, so a
 		// sub-pixel scroll offset would slide the content out from under it and
@@ -75,8 +76,8 @@ func (t *Term) exitCopyMode(w *gui.Window) {
 }
 
 // clampCopyCursor pins the cursor inside the buffer. Called after every motion
-// and on entry, and it is also what absorbs the coordinate shift when the
-// scrollback ring evicts rows under a frozen viewport. Caller holds Mu.
+// and on entry. Rows that move under a frozen viewport are handled before this,
+// by rebaseContentPos. Caller holds Mu.
 func (t *Term) clampCopyCursor() {
 	g := t.grid
 	t.copy.cursor.Row = clamp(t.copy.cursor.Row, 0, max(g.ContentRows()-1, 0))
@@ -92,6 +93,9 @@ func (t *Term) clampCopyCursor() {
 // leading gets the +1. Caller holds Mu.
 func (t *Term) syncSelection() {
 	g := t.grid
+	// Output may have evicted rows since the key arrived. Writing stale rows
+	// here would leave the grid selection on the wrong text.
+	t.rebaseContentPos()
 	if t.copy.sel == copySelNone {
 		g.SelActive = false
 		return
@@ -137,6 +141,7 @@ func (t *Term) revealCursor(w *gui.Window) {
 // holds Mu.
 func (t *Term) revealCursorLocked() {
 	g := t.grid
+	t.rebaseContentPos() // before the cursor row is used to scroll
 	t.clampCopyCursor()
 	// ContentRowToScreen is unclamped, so its sign tells us both the
 	// direction and the distance to scroll. ScrollView takes positive =
@@ -190,6 +195,7 @@ func (t *Term) copyPageStep() int {
 func (t *Term) contentRows() int {
 	t.grid.Mu.Lock()
 	defer t.grid.Mu.Unlock()
+	t.rebaseContentPos() // the caller stores the count as a position
 	return t.grid.ContentRows()
 }
 
@@ -220,6 +226,7 @@ func (t *Term) copyLineEnd() int {
 	g := t.grid
 	g.Mu.Lock()
 	defer g.Mu.Unlock()
+	t.rebaseContentPos()
 	row := t.copy.cursor.Row
 	last := 0
 	for c := range g.Cols {
@@ -295,6 +302,7 @@ func (t *Term) selectCommandOutput(w *gui.Window) {
 		g := t.grid
 		g.Mu.Lock()
 		defer g.Mu.Unlock()
+		t.rebaseContentPos()
 		if g.AltActive {
 			return false
 		}
@@ -354,6 +362,7 @@ func (t *Term) selectAll(w *gui.Window) {
 		g := t.grid
 		g.Mu.Lock()
 		defer g.Mu.Unlock()
+		t.rebaseContentPos()
 		base, count := 0, g.ContentRows()
 		if g.AltActive {
 			base, count = g.Scrollback.Len(), g.Rows
@@ -384,6 +393,7 @@ func (t *Term) copyWordMotion(forward bool, w *gui.Window) {
 		g := t.grid
 		g.Mu.Lock()
 		defer g.Mu.Unlock()
+		t.rebaseContentPos()
 		if forward {
 			t.copy.cursor = g.wordFwd(t.copy.cursor)
 		} else {
@@ -402,6 +412,7 @@ func (t *Term) copyMarkJump(backward bool, w *gui.Window) {
 		g := t.grid
 		g.Mu.Lock()
 		defer g.Mu.Unlock()
+		t.rebaseContentPos()
 		if g.AltActive {
 			return false
 		}
@@ -561,6 +572,7 @@ func (t *Term) handleCopyModeChar(r rune, w *gui.Window) {
 // decides a winner only if a user rebinds two actions onto the same chord,
 // where first-listed wins — copyModeOrder preserves the old case order.
 func (t *Term) handleCopyModeKey(e *gui.Event, w *gui.Window) {
+	t.syncContentPos()
 	for _, a := range copyModeOrder {
 		if t.binds(a, e) {
 			copyModeOps[a](t, w)
@@ -586,6 +598,7 @@ func (t *Term) handleCopyModeKey(e *gui.Event, w *gui.Window) {
 // from the cursor. Subsequent n/N presses use copySearchJump, which searches
 // from the cursor so each press advances.
 func (t *Term) finishCopySearch(accepted bool, w *gui.Window) {
+	t.syncContentPos()
 	t.copy.searching = false
 	t.search.active = false
 	if accepted {

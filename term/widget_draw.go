@@ -328,6 +328,10 @@ func (t *Term) onDraw(dc *gui.DrawContext) {
 	// the pendingIME flush after the unlock.
 	t.grid.Mu.Lock()
 
+	// Output may have moved content rows since the last frame. Catch up before
+	// anything below reads the copy-mode or mouse positions.
+	t.rebaseContentPos()
+
 	// Cancel selection drag when canvas dimensions change between frames.
 	// A window-resize drag started from the border can leak a mouse-down
 	// into the terminal (go-gui regression); the native Cocoa resize

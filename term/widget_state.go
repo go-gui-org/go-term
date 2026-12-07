@@ -347,6 +347,10 @@ type Term struct {
 	bidi      bidiCache
 	scrollbar scrollbarState
 
+	// selShiftSeen is the grid.selShift value already applied to the content
+	// positions held here. Main thread only, read under grid.Mu.
+	selShiftSeen int
+
 	// cursorEpoch is the reference time for blink-phase calculation.
 	// Set in New so the cursor starts in the "on" half-cycle, and restarted
 	// by rephaseCursorBlink every time the cursor moves.

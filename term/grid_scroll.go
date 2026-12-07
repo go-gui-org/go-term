@@ -204,6 +204,7 @@ func (g *grid) scrollUpRegion(n int) {
 		if evicted > 0 {
 			g.trimMarks(evicted)
 			g.trimGraphics(evicted)
+			g.trimSelection(evicted)
 		}
 		// Frozen viewport (copy mode), or one scrolled back into history:
 		// ViewOffset counts rows back from the live bottom, so the bottom
@@ -224,13 +225,16 @@ func (g *grid) scrollUpRegion(n int) {
 		// for free — the ring grew by the same n. Rows *below* a bottom
 		// margin did not move, so the ring's growth silently shifted them;
 		// push them down by n to cancel it. No-op without a bottom margin.
+		// The selection follows the same rule.
 		if g.Bottom < g.Rows-1 {
 			g.scrollGraphicsRegion(g.Bottom+1, g.Rows-1, n, true)
+			g.pushSelectionBelow(g.Scrollback.Len()+g.Bottom+1-n, n)
 		}
 	} else {
 		// Nothing entered scrollback, so the content-row space did not
 		// absorb the scroll — images have to travel with their text.
 		g.scrollGraphicsRegion(g.Top, g.Bottom, n, false)
+		g.scrollSelectionRegion(g.Top, g.Bottom, -n)
 	}
 
 	if n < height {
@@ -266,6 +270,7 @@ func (g *grid) scrollDownRegion(n int) {
 	// Down-scroll never touches scrollback, so images always travel with
 	// the rows they sit on.
 	g.scrollGraphicsRegion(g.Top, g.Bottom, n, true)
+	g.scrollSelectionRegion(g.Top, g.Bottom, n)
 	if n < height {
 
 		g.rotateRowsDown(g.Top, g.Bottom, n)
