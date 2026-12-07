@@ -254,6 +254,8 @@ func (t *Term) jumpToFailure(older bool, w *gui.Window) {
 // view finds the newest match rather than nothing. Caller holds Mu.
 func (t *Term) markRefRow() int {
 	g := t.grid
+	// Callers store rows found from here, so apply any pending shift first.
+	t.rebaseContentPos()
 	if t.copy.active {
 		return t.copy.cursor.Row
 	}
@@ -281,6 +283,7 @@ func (t *Term) findMatch(forward bool) (contentPos, bool) {
 	g := t.grid
 	g.Mu.Lock()
 	defer g.Mu.Unlock()
+	t.rebaseContentPos() // the match is in current rows
 	sb := g.Scrollback.Len()
 	var start contentPos
 	if len(t.search.matches) > 0 && t.search.idx < len(t.search.matches) {
@@ -301,6 +304,7 @@ func (t *Term) findMatchFrom(start contentPos, forward bool) (contentPos, bool) 
 	}
 	t.grid.Mu.Lock()
 	defer t.grid.Mu.Unlock()
+	t.rebaseContentPos() // the match is in current rows
 	return t.findMatchLocked(start, forward)
 }
 

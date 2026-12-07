@@ -195,6 +195,7 @@ func (t *Term) copyPageStep() int {
 func (t *Term) contentRows() int {
 	t.grid.Mu.Lock()
 	defer t.grid.Mu.Unlock()
+	t.rebaseContentPos() // the caller stores the count as a position
 	return t.grid.ContentRows()
 }
 

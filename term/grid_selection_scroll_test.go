@@ -327,3 +327,59 @@ func TestCopyMode_SelectionFollowsEviction(t *testing.T) {
 		t.Errorf("selected %q, want %q", got, "a\nb")
 	}
 }
+
+// A scroll between column margins leaves text outside those columns where it is, so
+// a selection there must stay.
+func TestGrid_SelectionOutsideScrolledColumnsKept(t *testing.T) {
+	g := selScrollGrid(10)
+	selectRows(g, 2, 2)
+	g.SelHead.Col = 2 // columns [0,2) of row 2
+	g.Left, g.Right = 3, 5
+	g.scrollColumns(0, 3, 1, false)
+	if got := g.SelectedText(); got != "r2" {
+		t.Errorf("selected %q, want %q", got, "r2")
+	}
+}
+
+// Once all of a copy-mode selection is evicted, the next key must not rebuild it
+// over whatever text is now at row 0.
+func TestCopyMode_EvictedSelectionStaysDropped(t *testing.T) {
+	tm, _ := newTestTermCapture()
+	g := tm.grid
+	g.ScrollbackCap = 2
+	scrollLines(g, 2)
+	tm.rebaseContentPos()
+	tm.copy = copyState{
+		active: true, sel: copySelLine,
+		anchor: contentPos{Row: 0}, cursor: contentPos{Row: 1},
+	}
+	tm.syncSelection()
+	scrollLines(g, 2)
+	tm.syncSelection()
+	if tm.copy.sel != copySelNone || g.SelActive {
+		t.Errorf("sel=%v active=%v, want none", tm.copy.sel, g.SelActive)
+	}
+}
+
+// A content row read under a lock is already current. A shift that was pending
+// before the read must not be applied to it a second time.
+func TestTerm_FreshPositionsNotShiftedTwice(t *testing.T) {
+	for name, read := range map[string]func(tm *Term){
+		"contentRows":   func(tm *Term) { tm.contentRows() },
+		"markRefRow":    func(tm *Term) { tm.markRefRow() },
+		"findMatch":     func(tm *Term) { tm.findMatch(true) },
+		"findMatchFrom": func(tm *Term) { tm.findMatchFrom(contentPos{}, true) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			tm, _ := newTestTermCapture()
+			tm.search.query = "x"
+			g := tm.grid
+			g.ScrollbackCap = 2
+			scrollLines(g, 4) // two evictions, not yet applied
+			read(tm)
+			if tm.selShiftSeen != g.selShift {
+				t.Errorf("shift seen %d, want %d", tm.selShiftSeen, g.selShift)
+			}
+		})
+	}
+}

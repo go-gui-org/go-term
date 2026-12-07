@@ -102,15 +102,20 @@ func (g *grid) pushSelectionBelow(margin, n int) {
 	}
 }
 
-// dropSelectionInRows clears a selection that touches live rows [top..bottom]. Used
-// by scrolls limited to some columns, which cannot move a row-based selection.
-// Caller holds Mu.
-func (g *grid) dropSelectionInRows(top, bottom int) {
+// dropSelectionInArea clears a selection that holds a cell in live rows
+// [top..bottom], columns [from,to). Used by scrolls limited to some columns, which
+// cannot move a row-based selection. Caller holds Mu.
+func (g *grid) dropSelectionInArea(top, bottom, from, to int) {
 	if !g.tracksSelection() {
 		return
 	}
 	base := g.Scrollback.Len()
-	if first, last := g.selRows(); last >= base+top && first <= base+bottom {
-		g.ClearSelection()
+	first, last := g.selRows()
+	s, e := g.selOrder()
+	for r := max(first, base+top); r <= min(last, base+bottom); r++ {
+		if c0, c1, ok := g.selRowSpan(r, s, e); ok && c0 < to && c1 >= from {
+			g.ClearSelection()
+			return
+		}
 	}
 }

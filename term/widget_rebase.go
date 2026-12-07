@@ -11,6 +11,11 @@ func (t *Term) rebaseContentPos() {
 		return
 	}
 	t.selShiftSeen = t.grid.selShift
+	// A copy selection with both ends pushed off the top has no text left. Drop
+	// it, or the next syncSelection rebuilds it over unrelated rows.
+	if t.copy.anchor.Row+delta < 0 && t.copy.cursor.Row+delta < 0 {
+		t.copy.sel = copySelNone
+	}
 	for _, row := range [...]*int{
 		&t.copy.cursor.Row, &t.copy.anchor.Row,
 		&t.mouse.selStartRow, &t.mouse.selStartAnchor.Row,
