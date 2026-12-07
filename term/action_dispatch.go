@@ -341,6 +341,7 @@ func (t *Term) runActionDirect(a Action, w *gui.Window) bool {
 	}
 	if t.copy.active && !t.copy.searching {
 		if op, ok := copyModeOps[a]; ok {
+			t.syncContentPos()
 			op(t, w)
 			return true
 		}

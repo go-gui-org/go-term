@@ -525,6 +525,7 @@ func (t *Term) onClick(ctx gui.EventCtx) {
 	func() {
 		t.grid.Mu.Lock()
 		defer t.grid.Mu.Unlock()
+		t.rebaseContentPos()
 		contentR := t.grid.viewportToContent(r)
 		cols := t.grid.Cols
 		v2l := t.v2lForViewportRow(r)
@@ -667,6 +668,7 @@ func (t *Term) onMouseMove(ctx gui.EventCtx) {
 				t.setAutoScrollDir(0)
 			}
 		}
+		t.rebaseContentPos()
 		contentR := t.grid.viewportToContent(r)
 		cols := t.grid.Cols
 		v2l := t.v2lForViewportRow(r)

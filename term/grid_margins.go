@@ -94,5 +94,6 @@ func (g *grid) scrollColumns(top, bottom, n int, down bool) {
 	if len(g.Graphics) != 0 {
 		g.dropGraphicsInArea(top, bottom, from, to)
 	}
+	g.dropSelectionInRows(top, bottom)
 	g.markAllDirty()
 }

@@ -790,6 +790,11 @@ type grid struct {
 	// than extend from a now-meaningless content position.
 	hasSelAnchor bool
 
+	// selShift is the running total of content-row moves applied under the
+	// selection (negative = toward row 0). The widget compares it with its own
+	// copy to move the positions it holds — see Term.rebaseContentPos.
+	selShift int
+
 	// SelMode is the shape of the current selection: how anchor and head are
 	// turned into per-row column spans. selChar (the default) is the linear
 	// stream everything used to assume; selWord/selLine are linear too but

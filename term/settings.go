@@ -90,6 +90,7 @@ func (t *Term) resizeScrollback(capRows int) bool {
 	if dropped := oldLen - t.grid.Scrollback.Len(); dropped > 0 {
 		t.grid.trimMarks(dropped)
 		t.grid.trimGraphics(dropped)
+		t.grid.trimSelection(dropped)
 	}
 	// A new or dropped ring slab must not stay pinned by screen rows swapped in
 	// from the old one — at cap 0 no scroll would ever reclaim them.

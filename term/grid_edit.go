@@ -876,6 +876,7 @@ func (g *grid) InsertLines(n int) {
 	// Rows below the cursor slide down inside the region and none of them
 	// reach scrollback, so images travel with them.
 	g.scrollGraphicsRegion(g.CursorR, g.Bottom, n, true)
+	g.scrollSelectionRegion(g.CursorR, g.Bottom, n)
 	if n < height {
 		g.rotateRowsDown(g.CursorR, g.Bottom, n)
 		copy(g.RowWrapped[g.CursorR+n:g.Bottom+1], g.RowWrapped[g.CursorR:g.Bottom+1-n])
@@ -913,6 +914,7 @@ func (g *grid) DeleteLines(n int) {
 	// Deleted rows are discarded, not pushed to scrollback, so images move
 	// up with the rows that survive and die with the ones that don't.
 	g.scrollGraphicsRegion(g.CursorR, g.Bottom, n, false)
+	g.scrollSelectionRegion(g.CursorR, g.Bottom, -n)
 	if n < height {
 		g.rotateRowsUp(g.CursorR, g.Bottom, n)
 		copy(g.RowWrapped[g.CursorR:g.Bottom+1-n], g.RowWrapped[g.CursorR+n:g.Bottom+1])

@@ -34,6 +34,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A selection now stays on its text when output scrolls the terminal. Before,
+  the highlight stayed at the same screen position once the scrollback was full,
+  on the alternate screen, inside a scroll region, or with scrollback off. The
+  selection is cleared when its text is removed or torn apart.
 - Insert and delete characters (`CSI Ps @`, `CSI Ps P`) no longer break a wide
   character that moves whole, such as one at the cursor after an insert.
 
