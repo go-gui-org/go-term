@@ -36,8 +36,10 @@ minimum contrast, middle-click paste, notify-after, cursor, every keybinding,
 and — for panes created from then on — `[env]`.
 
 `Cmd+,` opens this file in the OS-default editor, creating a commented stub
-first if it doesn't exist yet. That binding belongs to falcon, not to
-`term/workspace`, so it isn't rebindable through the `[keys]` section below.
+first if it doesn't exist yet. That command (Settings) belongs to falcon, not to
+`term/workspace`. Falcon adds it through `workspace.Cfg.ExtraCommands`, so it is
+in the command palette and can be rebound in `[keybindings]` as
+`falcon.openConfig`.
 
 A setting **deleted** from the file reverts to the embedder's built-in default
 on the next reload — the file is always re-applied to a pristine base rather
@@ -188,8 +190,9 @@ Scrollback is clamped to at most 100000 rows.
 Environment variables handed to every child process (shell and the programs it
 runs). The full child environment is built from the parent's, with the host
 terminal's identity scrubbed and the pane's own `TERM`, `COLORTERM` and
-`COLORFGBG` set; entries here are applied last, so they win over all of it —
-including `TERM_PROGRAM`.
+`COLORFGBG` set, and `TIMG_PIXELATION=kitty` added when it is not already set
+(so `timg` uses the Kitty protocol, not sixel); entries here are applied last,
+so they win over all of it — including `TERM_PROGRAM`.
 
 | Key        | Type   | Default   | Meaning                                                                |
 | ---------- | ------ | --------- | ---------------------------------------------------------------------- |
@@ -205,7 +208,7 @@ PATH         = /opt/homebrew/bin:/usr/bin:/bin
 superfile use the Kitty Graphics Protocol (sharp, full-color images) under a
 name they recognize and fall back to sixel otherwise. go-term implements KGP, so
 naming a known emulator here gets you its image quality. `falcon` advertises its
-own name (`Falcon`) by default.
+own name (`falcon`) by default.
 
 Variables apply to panes created after the reload — a running child's
 environment is fixed at spawn.
@@ -479,8 +482,8 @@ the palette's full contents are documented): `workspace.cursorStyleBlock`,
 the session; the config file stays the durable setting (see [Cursor](#cursor)).
 
 An embedder can append its own window commands via `workspace.Cfg.ExtraCommands`
-(falcon's Settings). They join the same table, appear in the palette,
-and are rebindable from the config file by full ID.
+(falcon's Settings). They join the same table, appear in the palette, and are
+rebindable from the config file by full ID.
 
 The `overlay*` commands are shared by every list overlay — the theme browser and
 the command palette — and route to whichever one is open. They are one

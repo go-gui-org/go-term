@@ -577,9 +577,18 @@ func indexSixelFinal(dcs []byte) int {
 // cursor. Cursor advances past the image's vertical extent so following
 // text starts below it (xterm convention). Decode failures are silent.
 func (p *parser) handleSixel(data []byte) {
-	img := decodeSixel(data)
+	img := decodeSixelInto(data, p.sixelPix)
 	if img == nil {
 		return
+	}
+	// The image is encoded to a file below and not kept, so its pixels can be the
+	// next decode's scratch: a sixel video then decodes every frame into one buffer.
+	// A buffer past maxSixelSpareBytes is not kept, so one large image does not pin
+	// its memory for the life of the pane.
+	if cap(img.Pix) <= maxSixelSpareBytes {
+		p.sixelPix = img.Pix[:0]
+	} else {
+		p.sixelPix = nil
 	}
 	b := img.Bounds()
 	path := encodePNGFile(img, p.graphicsDir)
@@ -587,6 +596,12 @@ func (p *parser) handleSixel(data []byte) {
 		return
 	}
 	_, rows := p.g.AddGraphic(path, b.Dx(), b.Dy())
+	// An opaque image hides the older images under it; drop them so a sixel video
+	// does not stack one image per frame (dropImagesUnderOpaque). The scan is one
+	// pass over the pixels, small next to the decode and the PNG encode.
+	if rows > 0 && img.Opaque() {
+		p.g.dropImagesUnderOpaque(len(p.g.Graphics) - 1)
+	}
 	for range rows {
 		p.g.Newline()
 	}

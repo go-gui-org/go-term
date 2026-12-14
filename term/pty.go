@@ -217,7 +217,26 @@ func baseChildEnv(cfg Cfg, parent []string) []string {
 	// reason.
 	env = setEnvEntry(env, "COLORTERM=truecolor")
 	env = setEnvEntry(env, colorFGBGEnv(cfg))
+	// timg does not know go-term, so its detection falls back to the sixel flag in
+	// DA1. Its sixel path goes through libsixel, and the Homebrew build prints debug
+	// text ("tupletable size: N") to the tty on every frame, which scrolls a video.
+	// The Kitty path avoids libsixel and is also faster here. A value the user
+	// already set is kept; cfg.Env (applied later) can change or remove it.
+	if !hasEnvKey(env, "TIMG_PIXELATION") {
+		env = append(env, "TIMG_PIXELATION=kitty")
+	}
 	return env
+}
+
+// hasEnvKey reports whether env has an entry for key, with each platform's
+// name matching (see envKeysEqual).
+func hasEnvKey(env []string, key string) bool {
+	for _, e := range env {
+		if k, _, ok := strings.Cut(e, "="); ok && envKeysEqual(k, key) {
+			return true
+		}
+	}
+	return false
 }
 
 // applyCfgEnv folds cfg.Env over env one entry at a time so a caller entry

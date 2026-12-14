@@ -1,7 +1,10 @@
 package term
 
 import (
+	"fmt"
+	"image"
 	"image/color"
+	"image/png"
 	"os"
 	"strings"
 	"testing"
@@ -973,5 +976,124 @@ func TestGrid_EraseInDisplay_KittyPathLeavesSixel(t *testing.T) {
 	g.EraseInDisplay(3)
 	if len(g.Graphics) != 0 {
 		t.Fatalf("ED 3 left %d scrollback sixels (should trim via scrollback drop)", len(g.Graphics))
+	}
+}
+
+// timgSixelFrame is one 16x30 px sixel frame filled with one color, in the shape timg
+// sends: raster attributes, a color, then five full 6-pixel bands. Every pixel is
+// set, so the image is opaque.
+func timgSixelFrame(level int) string {
+	band := "#1!16~"
+	return "\x1bP" + fmt.Sprintf("q\"1;1;16;30#1;2;%d;%d;%d", level, level, level) +
+		band + "-" + band + "-" + band + "-" + band + "-" + band + "\x1b\\"
+}
+
+// A video player (timg) draws each sixel frame over the last one at the same place.
+// An opaque image hides every older image inside its rectangle, so those must go:
+// otherwise each frame stays in g.Graphics and is drawn again on every frame, up to
+// maxGraphics.
+func TestSixel_OpaqueFrameReplacesCoveredImages(t *testing.T) {
+	g := newGrid(24, 80)
+	g.CellPxW, g.CellPxH = 8, 16
+	p := newParser(g)
+	p.SetGraphicsDir(t.TempDir())
+	for i := range 5 {
+		if i > 0 {
+			// timg: CR after the frame, then up by the frame's rows (2).
+			p.Feed([]byte("\r\x1b[2A"))
+		}
+		p.Feed([]byte(timgSixelFrame(i * 20)))
+	}
+	if n := len(g.Graphics); n != 1 {
+		t.Fatalf("got %d images after 5 frames at one place; want 1", n)
+	}
+}
+
+// Only an opaque image hides what is under it. A frame with a hole leaves the older
+// image visible through the hole, so it stays. A smaller image over a larger one
+// hides only part of it, so the larger one stays too.
+func TestSixel_CoveredImageKeptWhenVisible(t *testing.T) {
+	t.Run("new image has a transparent pixel", func(t *testing.T) {
+		g := newGrid(24, 80)
+		g.CellPxW, g.CellPxH = 8, 16
+		p := newParser(g)
+		p.SetGraphicsDir(t.TempDir())
+		p.Feed([]byte(timgSixelFrame(0)))
+		p.Feed([]byte("\r\x1b[2A"))
+		// Last band is one pixel column short: (15, 24..29) is never set.
+		holed := "\x1bPq\"1;1;16;30#1;2;50;50;50" +
+			"#1!16~-#1!16~-#1!16~-#1!16~-#1!15~#2?\x1b\\"
+		p.Feed([]byte(holed))
+		if n := len(g.Graphics); n != 2 {
+			t.Fatalf("got %d images; want 2 (the old one shows through the hole)", n)
+		}
+	})
+	t.Run("new image is smaller", func(t *testing.T) {
+		g := newGrid(24, 80)
+		g.CellPxW, g.CellPxH = 8, 16
+		p := newParser(g)
+		p.SetGraphicsDir(t.TempDir())
+		p.Feed([]byte(timgSixelFrame(0)))
+		p.Feed([]byte("\r\x1b[2A"))
+		p.Feed([]byte("\x1bPq#1;2;50;50;50#1!8~\x1b\\")) // 8x6 px: one cell
+		if n := len(g.Graphics); n != 2 {
+			t.Fatalf("got %d images; want 2 (the old one is still partly visible)", n)
+		}
+	})
+}
+
+// encodePNGFile's writer must produce a PNG that the standard decoder reads back to
+// the same pixels, also for a sub-image whose stride is wider than its rows (what
+// decodeSixel returns).
+func TestEncodePNGFile_RoundTrip(t *testing.T) {
+	full := image.NewNRGBA(image.Rect(0, 0, 64, 40))
+	for i := range full.Pix {
+		full.Pix[i] = byte(i * 7)
+	}
+	sub := full.SubImage(image.Rect(0, 0, 37, 23)).(*image.NRGBA)
+	path := encodePNGFile(sub, t.TempDir())
+	if path == "" {
+		t.Fatal("encodePNGFile failed")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	got, err := png.Decode(f)
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if got.Bounds() != image.Rect(0, 0, 37, 23) {
+		t.Fatalf("bounds %v; want 37x23", got.Bounds())
+	}
+	for y := range 23 {
+		for x := range 37 {
+			want := sub.NRGBAAt(x, y)
+			if c := color.NRGBAModel.Convert(got.At(x, y)).(color.NRGBA); c != want {
+				t.Fatalf("pixel (%d,%d) = %v; want %v", x, y, c, want)
+			}
+		}
+	}
+}
+
+// A video frame must not cost a fresh deflate state and output buffer per image.
+func TestEncodePNGFile_FewAllocs(t *testing.T) {
+	if raceEnabled {
+		// Under -race, sync.Pool drops some puts on purpose, so the scratch buffers
+		// are sometimes allocated again and the count goes over the limit.
+		t.Skip("allocation counts are not stable with sync.Pool under -race")
+	}
+	img := image.NewNRGBA(image.Rect(0, 0, 256, 256))
+	dir := t.TempDir()
+	encodePNGFile(img, dir) // warm the pools
+	allocs := testing.AllocsPerRun(10, func() {
+		img.Pix[0]++ // new content, so a new file each run
+		encodePNGFile(img, dir)
+	})
+	// The file system calls (CreateTemp, Stat, Rename) and the path strings
+	// allocate; the encode itself must not add a per-image buffer.
+	if allocs > 40 {
+		t.Errorf("%.0f allocs per image; want <= 40", allocs)
 	}
 }

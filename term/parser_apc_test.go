@@ -197,8 +197,9 @@ func TestParser_APC_KittyTransmitAndDisplay_NoCursorMove(t *testing.T) {
 	}
 }
 
-// The C=0 default (and a missing C= key) keeps the historical behavior:
-// one Newline per row the image covers.
+// The C=0 default (and a missing C= key) moves the cursor past the image as
+// kitty does: right of its last column, on its last row. A 1x1-cell image
+// leaves it one column right on the same row.
 func TestParser_APC_KittyTransmitAndDisplay_CursorMovesByDefault(t *testing.T) {
 	h := newAPCHelper(t)
 	_, b64 := makePNG(t)
@@ -206,9 +207,9 @@ func TestParser_APC_KittyTransmitAndDisplay_CursorMovesByDefault(t *testing.T) {
 	if len(h.g.Graphics) != 1 {
 		t.Fatalf("got %d graphics; want 1", len(h.g.Graphics))
 	}
-	want := h.g.Graphics[0].Rows
-	if h.g.CursorR != want {
-		t.Fatalf("CursorR = %d; want %d (one row per image row)", h.g.CursorR, want)
+	if h.g.CursorR != 0 || h.g.CursorC != 1 {
+		t.Fatalf("cursor at (%d,%d); want (0,1), just right of the image",
+			h.g.CursorR, h.g.CursorC)
 	}
 }
 
@@ -233,7 +234,7 @@ func TestParser_APC_KittyLowercaseC_NotCursorPolicy(t *testing.T) {
 	h := newAPCHelper(t)
 	_, b64 := makePNG(t)
 	h.feedAPC("a=T,f=100,c=1,q=1;" + b64)
-	if h.g.CursorR == 0 {
+	if h.g.CursorR == 0 && h.g.CursorC == 0 {
 		t.Fatal("c=1 suppressed the cursor advance; only C=1 should")
 	}
 }
@@ -248,9 +249,9 @@ func TestParser_APC_KittyPlace_CursorMovesByDefault(t *testing.T) {
 	if len(h.g.Graphics) != 1 {
 		t.Fatalf("got %d graphics after place; want 1", len(h.g.Graphics))
 	}
-	want := h.g.Graphics[0].Rows
-	if h.g.CursorR != want {
-		t.Fatalf("CursorR = %d after default place; want %d", h.g.CursorR, want)
+	if h.g.CursorR != 0 || h.g.CursorC != 1 {
+		t.Fatalf("cursor at (%d,%d) after default place; want (0,1)",
+			h.g.CursorR, h.g.CursorC)
 	}
 }
 
@@ -263,7 +264,7 @@ func TestParser_APC_KittyC_NonOneValuesMoveCursor(t *testing.T) {
 			h := newAPCHelper(t)
 			_, b64 := makePNG(t)
 			h.feedAPC("a=T,f=100,C=" + val + ",q=1;" + b64)
-			if h.g.CursorR == 0 {
+			if h.g.CursorR == 0 && h.g.CursorC == 0 {
 				t.Fatalf("C=%q suppressed the cursor advance; only C=1 should", val)
 			}
 		})
@@ -1444,5 +1445,303 @@ func TestParser_APC_KittyDeleteAllDropsParkedPlacements(t *testing.T) {
 	h.g.ExitAlt()
 	if n := len(h.g.Graphics); n != 0 {
 		t.Errorf("ExitAlt restored %d placements after d=A; want 0", n)
+	}
+}
+
+// makeColorPNG encodes a w x h PNG filled with one gray level, so frames of the same
+// size still differ in content (and so in their content-hash file name).
+func makeColorPNG(t *testing.T, w, h int, level byte) []byte {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for i := 0; i < len(img.Pix); i += 4 {
+		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = level, level, level, 0xFF
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("png.Encode: %v", err)
+	}
+	return buf.Bytes()
+}
+
+// feedTimgFrames plays n frames the way timg's Kitty canvas animates a video: each
+// frame after the first moves the cursor up over the last one, then sends an a=T
+// PNG with q=2 whose image id flips between two values, then a newline.
+func feedTimgFrames(t *testing.T, h *apcHelper, n int) {
+	t.Helper()
+	// 16x32 px on 8x16 cells is a 2x2-cell frame. timg moves up by the frame's row
+	// count: kitty leaves the cursor on the frame's last row, and the newline takes it
+	// one row below, so 2 rows up is the frame's first row again.
+	for i := range n {
+		if i > 0 {
+			h.feed("\x1b[2A")
+		}
+		b64 := base64.StdEncoding.EncodeToString(makeColorPNG(t, 16, 32, byte(i*10)))
+		h.feedAPC(fmt.Sprintf("a=T,i=%d,q=2,f=100;%s", 100+i%2, b64))
+		h.feed("\r\n") // timg writes "\n"; the pty's ONLCR delivers CR LF
+	}
+}
+
+// A client that animates by re-sending a=T at the same place (timg) must not pile up
+// one placement per frame: each frame would stay in g.Graphics and be drawn again
+// every frame, under the newer ones, until maxGraphics evicts it.
+func TestParser_APC_KittyAnimationReplacesSameIDPlacement(t *testing.T) {
+	h := newAPCHelper(t)
+	feedTimgFrames(t, h, 10)
+
+	if n := len(h.g.Graphics); n != 2 {
+		t.Fatalf("got %d placements after 10 frames on one rectangle; want 2 (one per id)", n)
+	}
+	// The newest frame (frame 9, id 101) must be the last one drawn, so it is on top.
+	last := h.g.Graphics[len(h.g.Graphics)-1]
+	if last.ID != 101 {
+		t.Errorf("top placement has id %d; want 101 (the newest frame)", last.ID)
+	}
+	if last.Src != h.p.kittyStore[101].path {
+		t.Errorf("top placement draws %q; want the newest transmission %q",
+			last.Src, h.p.kittyStore[101].path)
+	}
+}
+
+// Replacement is only for the same id on the same rectangle. A second picture of the
+// same id somewhere else is a separate placement, and Kitty keeps both.
+func TestParser_APC_KittySameIDOtherRectKept(t *testing.T) {
+	h := newAPCHelper(t)
+	b64 := base64.StdEncoding.EncodeToString(makeColorPNG(t, 16, 32, 0x40))
+	h.feedAPC("a=T,i=7,q=2,f=100;" + b64) // rows 0-1, cursor ends on row 2
+	h.feedAPC("a=T,i=7,q=2,f=100;" + b64) // rows 2-3
+	if n := len(h.g.Graphics); n != 2 {
+		t.Fatalf("got %d placements; want 2 (same id, different rows)", n)
+	}
+}
+
+// Anonymous images (no i=) have no identity to replace by; each one is kept.
+func TestParser_APC_KittyAnonymousSameRectKept(t *testing.T) {
+	h := newAPCHelper(t)
+	for i := range 3 {
+		b64 := base64.StdEncoding.EncodeToString(makeColorPNG(t, 16, 32, byte(i*40)))
+		h.feedAPC("a=T,C=1,q=2,f=100;" + b64)
+	}
+	if n := len(h.g.Graphics); n != 3 {
+		t.Fatalf("got %d placements; want 3 anonymous ones", n)
+	}
+}
+
+// With q=2 nobody reads a reply, so the client's PNG is written as it came instead
+// of being decoded and encoded again (three PNG codecs per frame for a video).
+func TestParser_APC_KittyQuietPNGPassThrough(t *testing.T) {
+	h := newAPCHelper(t)
+	// Encoded with no compression, so a re-encode (default compression) would give
+	// different bytes and the test can tell the two paths apart.
+	img := image.NewNRGBA(image.Rect(0, 0, 16, 32))
+	for i := range img.Pix {
+		img.Pix[i] = 0x80
+	}
+	var buf bytes.Buffer
+	enc := png.Encoder{CompressionLevel: png.NoCompression}
+	if err := enc.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	raw := buf.Bytes()
+	h.feedAPC("a=T,i=3,q=2,f=100;" + base64.StdEncoding.EncodeToString(raw))
+
+	e, ok := h.p.kittyStore[3]
+	if !ok {
+		t.Fatal("image not stored")
+	}
+	if e.w != 16 || e.h != 32 {
+		t.Errorf("stored size %dx%d; want 16x32", e.w, e.h)
+	}
+	got, err := os.ReadFile(e.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, raw) {
+		t.Error("q=2 PNG was re-encoded; want the client's bytes written as they came")
+	}
+	if n := len(h.g.Graphics); n != 1 {
+		t.Errorf("got %d placements; want 1", n)
+	}
+}
+
+// The pass-through still reads the PNG header: one that is not a PNG, or too large
+// to draw, is refused before anything is written or placed.
+func TestParser_APC_KittyQuietPNGHeaderChecked(t *testing.T) {
+	h := newAPCHelper(t)
+	h.feedAPC("a=T,i=3,q=2,f=100;" + base64.StdEncoding.EncodeToString([]byte("not a png")))
+	big := makeColorPNG(t, maxSixelWidth+1, 1, 0)
+	h.feedAPC("a=T,i=4,q=2,f=100;" + base64.StdEncoding.EncodeToString(big))
+	if n := len(h.g.Graphics); n != 0 {
+		t.Errorf("got %d placements; want 0", n)
+	}
+	if len(h.p.kittyStore) != 0 {
+		t.Errorf("stored %d images; want 0", len(h.p.kittyStore))
+	}
+	entries, _ := os.ReadDir(h.dir)
+	if len(entries) != 0 {
+		t.Errorf("graphics dir holds %d files; want 0", len(entries))
+	}
+}
+
+// A q=2 PNG that is cut off after its header must not replace the image already
+// stored under its id. Kitty keeps the old image when a transmission fails; a stored
+// file that cannot be decoded would draw nothing.
+func TestParser_APC_KittyQuietTruncatedPNGKeepsStoredImage(t *testing.T) {
+	h := newAPCHelper(t)
+	good := makeColorPNG(t, 16, 32, 0x80)
+	h.feedAPC("a=t,i=3,q=2,f=100;" + base64.StdEncoding.EncodeToString(good))
+	before, ok := h.p.kittyStore[3]
+	if !ok {
+		t.Fatal("first image not stored")
+	}
+
+	other := makeColorPNG(t, 16, 32, 0x20)
+	for _, cut := range [][]byte{
+		other[:33],            // signature + IHDR only
+		other[:len(other)-12], // IEND missing
+		other[:len(other)-20], // last IDAT cut short
+	} {
+		h.feedAPC("a=t,i=3,q=2,f=100;" + base64.StdEncoding.EncodeToString(cut))
+		if got := h.p.kittyStore[3]; got.path != before.path {
+			t.Errorf("truncated PNG (%d bytes) replaced the stored image: %q, want %q",
+				len(cut), got.path, before.path)
+		}
+	}
+}
+
+// pngChunksComplete accepts a whole PNG and refuses one with a bad CRC, a chunk that
+// runs past the end, no IDAT, or no IEND.
+func TestPNGChunksComplete(t *testing.T) {
+	good := makeColorPNG(t, 4, 4, 0x10)
+	if !pngChunksComplete(good) {
+		t.Fatal("whole PNG refused")
+	}
+	badCRC := bytes.Clone(good)
+	badCRC[len(badCRC)-13] ^= 0xFF // last byte of the CRC before IEND
+	noIDAT := append(bytes.Clone(good[:33]), good[len(good)-12:]...)
+	for name, b := range map[string][]byte{
+		"empty":     nil,
+		"signature": good[:8],
+		"header":    good[:33],
+		"no IEND":   good[:len(good)-12],
+		"bad CRC":   badCRC,
+		"no IDAT":   noIDAT,
+	} {
+		if pngChunksComplete(b) {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// Kitty makes a new placement for each a=p that names no placement id, even at the
+// same rectangle, so two placements of a semi-transparent image draw darker than
+// one. Only a re-transmission (a=T) replaces the older placement.
+func TestParser_APC_KittyRepeatedPlaceKept(t *testing.T) {
+	h := newAPCHelper(t)
+	b64 := base64.StdEncoding.EncodeToString(makeColorPNG(t, 16, 32, 0x40))
+	h.feedAPC("a=t,i=7,q=2,f=100;" + b64)
+	h.feedAPC("a=p,i=7,C=1,q=2")
+	h.feedAPC("a=p,i=7,C=1,q=2")
+	if n := len(h.g.Graphics); n != 2 {
+		t.Fatalf("got %d placements after two a=p at one rectangle; want 2", n)
+	}
+}
+
+// A client that asked for replies still gets an error for a PNG whose header is good
+// but whose body is corrupt, so q=0/1 keep the full decode.
+func TestParser_APC_KittyCorruptPNGBodyRepliesError(t *testing.T) {
+	h := newAPCHelper(t)
+	raw := makeColorPNG(t, 16, 32, 0x80)
+	// Keep the IHDR chunk (8-byte signature + 25-byte IHDR) and cut the rest.
+	cut := raw[:33]
+	h.feedAPC("a=T,i=3,q=0,f=100;" + base64.StdEncoding.EncodeToString(cut))
+	if len(h.replies) != 1 || !strings.Contains(string(h.replies[0]), "EINVAL") {
+		t.Fatalf("replies = %q; want one EINVAL", h.replies)
+	}
+	if n := len(h.g.Graphics); n != 0 {
+		t.Errorf("got %d placements; want 0", n)
+	}
+}
+
+// After a placement the cursor goes where kitty puts it (graphics.c handle_put_command,
+// screen.c screen_handle_graphics_command): right by the image's column count, down by
+// its row count minus one, wrapping to the next line's first column when that passes
+// the right edge. timg depends on this: it sends ESC[<rows>A + image + "\n" per frame,
+// which comes back to the same row only with this policy. Moving down one row per image
+// row instead made each video frame land one row lower and scroll the screen.
+func TestParser_APC_KittyCursorAfterPlacement(t *testing.T) {
+	tests := []struct {
+		name           string
+		wPx, hPx       int // 8x16 px cells
+		startC         int
+		wantR, wantC   int
+		wantPlacements int
+	}{
+		{"narrow image ends right of it on its last row", 16, 32, 0, 1, 2, 1},
+		{"one cell", 8, 16, 3, 0, 4, 1},
+		{"reaching the right edge wraps to the next line", 80 * 8, 32, 0, 2, 0, 1},
+		{"truncated at the right edge wraps too", 16, 16, 79, 1, 0, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newAPCHelper(t)
+			h.g.MoveCursor(0, tt.startC)
+			b64 := base64.StdEncoding.EncodeToString(makeColorPNG(t, tt.wPx, tt.hPx, 0x80))
+			h.feedAPC("a=T,f=100,q=2;" + b64)
+			if n := len(h.g.Graphics); n != tt.wantPlacements {
+				t.Fatalf("got %d placements; want %d", n, tt.wantPlacements)
+			}
+			if h.g.CursorR != tt.wantR || h.g.CursorC != tt.wantC {
+				t.Errorf("cursor at (%d,%d); want (%d,%d)",
+					h.g.CursorR, h.g.CursorC, tt.wantR, tt.wantC)
+			}
+		})
+	}
+}
+
+// timg's frames are narrower than the screen. Played in a pane with scrollback at the
+// bottom of the screen, every frame must land on the same rows, so the screen does not
+// scroll and each id keeps one placement.
+func TestParser_APC_KittyTimgFramesStayInPlace(t *testing.T) {
+	h := newAPCHelper(t)
+	h.g.ScrollbackCap = 100       // a real pane keeps history
+	h.g.MoveCursor(h.g.Rows-3, 0) // the frame (2 rows) + timg's newline just fit
+	sb := h.g.Scrollback.Len()
+	feedTimgFrames(t, h, 10)
+	if got := h.g.Scrollback.Len(); got != sb {
+		t.Errorf("scrollback grew by %d rows; frames should not scroll the screen", got-sb)
+	}
+	if n := len(h.g.Graphics); n != 2 {
+		t.Fatalf("got %d placements; want 2", n)
+	}
+	if a, b := h.g.Graphics[0].OriginR, h.g.Graphics[1].OriginR; a != b {
+		t.Errorf("frames at content rows %d and %d; want one row", a, b)
+	}
+}
+
+// A chunked transfer leaves its buffers for the next one, so a stream of images (a
+// video) does not grow two new buffers per image; a buffer past maxKittySpareBytes is
+// not kept.
+func TestParser_APC_KittyChunkBuffersReused(t *testing.T) {
+	h := newAPCHelper(t)
+	full := base64.StdEncoding.EncodeToString(makeColorPNG(t, 16, 32, 0x80))
+	mid := len(full) / 2
+	send := func() {
+		h.feedAPC("a=T,i=1,q=2,f=100,C=1,m=1;" + full[:mid])
+		h.feedAPC("m=0;" + full[mid:])
+	}
+	send()
+	if cap(h.p.kittyB64Spare) == 0 || cap(h.p.kittyRawSpare) == 0 {
+		t.Fatal("finished transfer left no spare buffers")
+	}
+	// Same backing arrays before and after the next transfer means they were reused.
+	b64 := &h.p.kittyB64Spare[:1][0]
+	raw := &h.p.kittyRawSpare[:1][0]
+	send()
+	if &h.p.kittyB64Spare[:1][0] != b64 || &h.p.kittyRawSpare[:1][0] != raw {
+		t.Fatal("next transfer did not reuse the spare buffers")
+	}
+
+	if got := keepKittySpare(make([]byte, 0, maxKittySpareBytes+1)); got != nil {
+		t.Errorf("kept a %d-byte spare; want nil past maxKittySpareBytes", cap(got))
 	}
 }

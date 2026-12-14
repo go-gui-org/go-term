@@ -210,6 +210,79 @@ func (g *grid) AddGraphicKitty(
 	return cols, rows
 }
 
+// dropCoveredKittyPlacements removes every older Kitty placement with the same image
+// id and the same rectangle as g.Graphics[newest], which must be the last entry.
+//
+// A client that animates by sending a=T again at the same place (timg plays a video
+// this way, one frame per transmission) would otherwise add one placement per frame.
+// Each one stays in the list and is drawn again on every frame, under the newer ones,
+// until maxGraphics evicts it: 256 full-size images per frame for a video.
+//
+// Nothing visible is lost. A re-transmission of an id has already pointed the id's
+// placements at the new file (retargetGraphicsSrc), so an older placement with the
+// same id and rectangle draws the same pixels in the same place as the new one.
+// Placements of another id, or of this id at another rectangle, stay: Kitty keeps
+// them, and an image with alpha shows what is under it.
+//
+// Only kittyDisplay calls it, and only for a=T: kitty makes a new placement for each
+// a=p that names no placement id.
+//
+// Compacts in place, so it does not allocate. Caller holds Mu.
+func (g *grid) dropCoveredKittyPlacements(newest int) {
+	n := g.Graphics[newest]
+	j := 0
+	for i, gr := range g.Graphics {
+		if i != newest && gr.kgp && gr.ID == n.ID &&
+			gr.OriginR == n.OriginR && gr.OriginC == n.OriginC &&
+			gr.Cols == n.Cols && gr.Rows == n.Rows {
+			continue
+		}
+		g.Graphics[j] = gr
+		j++
+	}
+	if j != len(g.Graphics) {
+		// Zero the tail so the dropped entries' strings can be collected. No repaint
+		// is needed: the new placement covers the same cells and addGraphicCells
+		// already marked those rows dirty.
+		clear(g.Graphics[j:])
+		g.Graphics = g.Graphics[:j]
+	}
+}
+
+// dropImagesUnderOpaque removes every older non-Kitty image (sixel, iTerm2) that lies
+// entirely inside the rectangle of g.Graphics[newest], which must be the last entry
+// and must be an opaque image. The caller checks the opacity; this function trusts it.
+//
+// An opaque image hides all of what is under it, so nothing visible is lost. A video
+// played as sixel (timg) draws each frame over the last one at the same place; without
+// this each frame stays in the list and is drawn again on every frame, under the newer
+// ones, until maxGraphics evicts it. An image only partly under the new one stays,
+// because the part outside is still visible. Kitty placements are their own layer and
+// are not touched.
+//
+// Compacts in place, so it does not allocate. Caller holds Mu.
+func (g *grid) dropImagesUnderOpaque(newest int) {
+	n := g.Graphics[newest]
+	j := 0
+	for i, gr := range g.Graphics {
+		if i != newest && !gr.kgp &&
+			gr.OriginR >= n.OriginR && gr.OriginR+gr.Rows <= n.OriginR+n.Rows &&
+			gr.OriginC >= n.OriginC && gr.OriginC+gr.Cols <= n.OriginC+n.Cols {
+			continue
+		}
+		g.Graphics[j] = gr
+		j++
+	}
+	if j != len(g.Graphics) {
+		// Zero the tail so the dropped entries' strings can be collected. No repaint
+		// is needed: the new image covers the same cells and addGraphicCells already
+		// marked those rows dirty. occludeMaxR may now be too high, which its
+		// invariant allows.
+		clear(g.Graphics[j:])
+		g.Graphics = g.Graphics[:j]
+	}
+}
+
 // occludeGraphics drops every non-Kitty image whose covered rectangle
 // intersects rows [lr, lr+n) of the live screen, columns [from, to).
 //
