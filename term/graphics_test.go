@@ -1079,6 +1079,11 @@ func TestEncodePNGFile_RoundTrip(t *testing.T) {
 
 // A video frame must not cost a fresh deflate state and output buffer per image.
 func TestEncodePNGFile_FewAllocs(t *testing.T) {
+	if raceEnabled {
+		// Under -race, sync.Pool drops some puts on purpose, so the scratch buffers
+		// are sometimes allocated again and the count goes over the limit.
+		t.Skip("allocation counts are not stable with sync.Pool under -race")
+	}
 	img := image.NewNRGBA(image.Rect(0, 0, 256, 256))
 	dir := t.TempDir()
 	encodePNGFile(img, dir) // warm the pools
