@@ -36,8 +36,10 @@ minimum contrast, middle-click paste, notify-after, cursor, every keybinding,
 and — for panes created from then on — `[env]`.
 
 `Cmd+,` opens this file in the OS-default editor, creating a commented stub
-first if it doesn't exist yet. That binding belongs to falcon, not to
-`term/workspace`, so it isn't rebindable through the `[keys]` section below.
+first if it doesn't exist yet. That command (Settings) belongs to falcon, not to
+`term/workspace`. Falcon adds it through `workspace.Cfg.ExtraCommands`, so it is
+in the command palette and can be rebound in `[keybindings]` as
+`falcon.openConfig`.
 
 A setting **deleted** from the file reverts to the embedder's built-in default
 on the next reload — the file is always re-applied to a pristine base rather
@@ -206,7 +208,7 @@ PATH         = /opt/homebrew/bin:/usr/bin:/bin
 superfile use the Kitty Graphics Protocol (sharp, full-color images) under a
 name they recognize and fall back to sixel otherwise. go-term implements KGP, so
 naming a known emulator here gets you its image quality. `falcon` advertises its
-own name (`Falcon`) by default.
+own name (`falcon`) by default.
 
 Variables apply to panes created after the reload — a running child's
 environment is fixed at spawn.
