@@ -45,8 +45,8 @@ adheres to [Semantic Versioning](https://semver.org/).
   selection is cleared when its text is removed or torn apart.
 - Insert and delete characters (`CSI Ps @`, `CSI Ps P`) no longer break a wide
   character that moves whole, such as one at the cursor after an insert.
-- Video played with `timg` is faster and no longer piles up old frames. timg
-  uses sixel in go-term by default (`-pk` selects Kitty).
+- Video played with `timg` is faster and no longer piles up old frames. Before,
+  timg used sixel in go-term by default.
   - Sixel: a sixel frame took 16 ms to decode, encode and write; it now takes
     3.5 ms, and allocates 37 KB instead of 9.5 MB. The decoder writes a run of
     pixels at once and sizes the image from the raster attributes. Image files
@@ -57,10 +57,12 @@ adheres to [Semantic Versioning](https://semver.org/).
   - Kitty: after an image, the cursor now goes where kitty puts it: right of the
     image, on its last row. Before, it went to the row below the image. Each
     `timg -pk` frame then landed one row lower and scrolled the screen.
-  - Kitty: a new image with the same id on the same cells replaces the old one.
+  - Kitty: a new transmission (`a=T`) with the same id on the same cells
+    replaces the old placement. Repeated `a=p` placements are kept, as in kitty.
   - Kitty: with `q=2` (no reply), a PNG is written to disk as it came. Before,
     each frame was decoded and encoded again: 16 ms per 1280x768 frame, now 0.5
-    ms.
+    ms. A PNG that is cut off or damaged is refused, and the image already
+    stored under its id stays.
 
 ## [0.21.0] - 2026-12-01
 

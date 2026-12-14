@@ -182,12 +182,12 @@ Supports a modern xterm/kitty-compatible subset:
   suppresses the post-placement cursor advance on both `a=T` and `a=p`. The
   advance is kitty's (`kittyCursorPastImage`): right of the image on its last
   row, wrapping to the next line past the right edge — timg's per-frame
-  `CSI <rows> A` depends on it. A placement replaces an older one with the same
-  id and rectangle (`dropCoveredKittyPlacements`), and a `q=2` PNG skips the Go
-  decode/encode (`kittyPNGPassThrough`). `c=`/`r=` set the placement's cell
-  footprint; giving only one derives the other from the pixel aspect ratio
-  (`kgpCellRect`). `U=1` creates a _virtual_ placement — see below. Not
-  implemented: relative placements (`P=`/`Q=`), z-index (`z=`), source
+  `CSI <rows> A` depends on it. An `a=T` placement replaces an older one with
+  the same id and rectangle (`dropCoveredKittyPlacements`), and a `q=2` PNG
+  skips the Go decode/encode (`kittyPNGPassThrough`). `c=`/`r=` set the
+  placement's cell footprint; giving only one derives the other from the pixel
+  aspect ratio (`kgpCellRect`). `U=1` creates a _virtual_ placement — see below.
+  Not implemented: relative placements (`P=`/`Q=`), z-index (`z=`), source
   rectangles (`x`/`y`/`w`/`h`), pixel offsets (`X=`/`Y=`).
 
 Unicode placeholders (`U=1`) are a second, cell-driven image layer and the only

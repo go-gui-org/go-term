@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"compress/zlib"
 	"encoding/base64"
+	"encoding/binary"
+	"hash/crc32"
 	"image"
 	"image/png"
 	"io"
@@ -548,13 +550,18 @@ func (p *parser) kittyFinish(params kgpParams, id uint32, assembledB64 []byte) {
 // the renderer then decodes the file a third time. The encode alone took most of a
 // 60 Hz frame budget on a 1280x768 frame.
 //
-// Only q=2 takes this path. The full decode is what finds a corrupt PNG body, and the
-// only effect of finding it is the EINVAL reply, which q=2 suppresses. A bad body that
-// gets through draws nothing: the renderer decodes the file with its own size limits.
-// The header is still checked here, so a payload that is not a PNG, or is larger than
-// maxSixelWidth x maxSixelHeight, is refused as before.
+// Only q=2 takes this path, because only the full decode can send the EINVAL reply for
+// a corrupt PNG body. The chunk structure and CRCs are still checked
+// (pngChunksComplete), so a PNG that is cut off goes to the full path, which refuses
+// it and keeps the image already stored under the id. A payload that is not a PNG,
+// or is larger than maxSixelWidth x maxSixelHeight, is also refused as before.
 func (p *parser) kittyPNGPassThrough(params kgpParams, raw []byte) (string, int, int) {
 	if params.format != 100 || params.quiet != 2 || len(raw) == 0 {
+		return "", 0, 0
+	}
+	if !pngChunksComplete(raw) {
+		// Cut off or damaged: the full decode refuses it, and the image already stored
+		// under this id stays, as in kitty.
 		return "", 0, 0
 	}
 	cfg, err := png.DecodeConfig(bytes.NewReader(raw))
@@ -569,6 +576,40 @@ func (p *parser) kittyPNGPassThrough(params kgpParams, raw []byte) (string, int,
 		return "", 0, 0
 	}
 	return path, cfg.Width, cfg.Height
+}
+
+// pngChunksComplete reports whether raw is a PNG whose chunks are all present and
+// intact: the signature, then chunks whose lengths stay inside raw and whose CRCs
+// match, with at least one IDAT and an IEND at the end. It reads no pixel data, so it
+// costs one CRC pass over the bytes. png.DecodeConfig reads only the signature and
+// IHDR, so a PNG cut off after its header passes that check; this one refuses it.
+func pngChunksComplete(raw []byte) bool {
+	const sig = "\x89PNG\r\n\x1a\n"
+	if len(raw) < len(sig) || string(raw[:len(sig)]) != sig {
+		return false
+	}
+	sawIDAT := false
+	for i := len(sig); ; {
+		if len(raw)-i < 12 { // length + type + CRC
+			return false
+		}
+		n := binary.BigEndian.Uint32(raw[i:])
+		if uint64(n) > uint64(len(raw)-i-12) {
+			return false
+		}
+		body := raw[i+4 : i+8+int(n)] // type + data, what the CRC covers
+		end := i + 8 + int(n)
+		if crc32.ChecksumIEEE(body) != binary.BigEndian.Uint32(raw[end:]) {
+			return false
+		}
+		switch string(body[:4]) {
+		case "IDAT":
+			sawIDAT = true
+		case "IEND":
+			return sawIDAT
+		}
+		i = end + 4
+	}
 }
 
 // kittyDisplay shows the image at path: normally by registering a placement at
@@ -607,6 +648,12 @@ func (p *parser) kittyDisplay(
 
 	originC := p.g.viewCol() // where addGraphicCells anchors the placement
 	placedCols, placedRows := p.g.AddGraphicKitty(path, widthPx, heightPx, cols, rows, id)
+	if params.action == 'T' && id != 0 && placedRows > 0 {
+		// Only a re-transmission replaces the older placement on the same rectangle.
+		// Kitty makes a new placement for every a=p that names no placement id, and
+		// two copies of a semi-transparent image draw darker than one.
+		p.g.dropCoveredKittyPlacements(len(p.g.Graphics) - 1)
+	}
 	if params.noCursor || placedRows <= 0 {
 		return true
 	}

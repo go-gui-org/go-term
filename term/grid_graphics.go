@@ -207,9 +207,6 @@ func (g *grid) AddGraphicKitty(
 	}
 	last := &g.Graphics[len(g.Graphics)-1]
 	last.ID, last.kgp = id, true
-	if id != 0 {
-		g.dropCoveredKittyPlacements(len(g.Graphics) - 1)
-	}
 	return cols, rows
 }
 
@@ -226,6 +223,9 @@ func (g *grid) AddGraphicKitty(
 // same id and rectangle draws the same pixels in the same place as the new one.
 // Placements of another id, or of this id at another rectangle, stay: Kitty keeps
 // them, and an image with alpha shows what is under it.
+//
+// Only kittyDisplay calls it, and only for a=T: kitty makes a new placement for each
+// a=p that names no placement id.
 //
 // Compacts in place, so it does not allocate. Caller holds Mu.
 func (g *grid) dropCoveredKittyPlacements(newest int) {

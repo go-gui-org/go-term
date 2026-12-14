@@ -1582,6 +1582,70 @@ func TestParser_APC_KittyQuietPNGHeaderChecked(t *testing.T) {
 	}
 }
 
+// A q=2 PNG that is cut off after its header must not replace the image already
+// stored under its id. Kitty keeps the old image when a transmission fails; a stored
+// file that cannot be decoded would draw nothing.
+func TestParser_APC_KittyQuietTruncatedPNGKeepsStoredImage(t *testing.T) {
+	h := newAPCHelper(t)
+	good := makeColorPNG(t, 16, 32, 0x80)
+	h.feedAPC("a=t,i=3,q=2,f=100;" + base64.StdEncoding.EncodeToString(good))
+	before, ok := h.p.kittyStore[3]
+	if !ok {
+		t.Fatal("first image not stored")
+	}
+
+	other := makeColorPNG(t, 16, 32, 0x20)
+	for _, cut := range [][]byte{
+		other[:33],            // signature + IHDR only
+		other[:len(other)-12], // IEND missing
+		other[:len(other)-20], // last IDAT cut short
+	} {
+		h.feedAPC("a=t,i=3,q=2,f=100;" + base64.StdEncoding.EncodeToString(cut))
+		if got := h.p.kittyStore[3]; got.path != before.path {
+			t.Errorf("truncated PNG (%d bytes) replaced the stored image: %q, want %q",
+				len(cut), got.path, before.path)
+		}
+	}
+}
+
+// pngChunksComplete accepts a whole PNG and refuses one with a bad CRC, a chunk that
+// runs past the end, no IDAT, or no IEND.
+func TestPNGChunksComplete(t *testing.T) {
+	good := makeColorPNG(t, 4, 4, 0x10)
+	if !pngChunksComplete(good) {
+		t.Fatal("whole PNG refused")
+	}
+	badCRC := bytes.Clone(good)
+	badCRC[len(badCRC)-13] ^= 0xFF // last byte of the CRC before IEND
+	noIDAT := append(bytes.Clone(good[:33]), good[len(good)-12:]...)
+	for name, b := range map[string][]byte{
+		"empty":     nil,
+		"signature": good[:8],
+		"header":    good[:33],
+		"no IEND":   good[:len(good)-12],
+		"bad CRC":   badCRC,
+		"no IDAT":   noIDAT,
+	} {
+		if pngChunksComplete(b) {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// Kitty makes a new placement for each a=p that names no placement id, even at the
+// same rectangle, so two placements of a semi-transparent image draw darker than
+// one. Only a re-transmission (a=T) replaces the older placement.
+func TestParser_APC_KittyRepeatedPlaceKept(t *testing.T) {
+	h := newAPCHelper(t)
+	b64 := base64.StdEncoding.EncodeToString(makeColorPNG(t, 16, 32, 0x40))
+	h.feedAPC("a=t,i=7,q=2,f=100;" + b64)
+	h.feedAPC("a=p,i=7,C=1,q=2")
+	h.feedAPC("a=p,i=7,C=1,q=2")
+	if n := len(h.g.Graphics); n != 2 {
+		t.Fatalf("got %d placements after two a=p at one rectangle; want 2", n)
+	}
+}
+
 // A client that asked for replies still gets an error for a PNG whose header is good
 // but whose body is corrupt, so q=0/1 keep the full decode.
 func TestParser_APC_KittyCorruptPNGBodyRepliesError(t *testing.T) {
