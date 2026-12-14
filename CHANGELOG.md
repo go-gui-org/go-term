@@ -20,6 +20,11 @@ adheres to [Semantic Versioning](https://semver.org/).
   does not add to scrollback and removes images that touch the area. A resize
   restores full width. (#352)
 
+- The child environment sets `TIMG_PIXELATION=kitty`, so `timg` shows images and
+  video with the Kitty protocol. Before, it fell back to sixel, and the libsixel
+  debug text printed on every frame scrolled a video. A value already set in the
+  environment is kept; `[env]` can change or remove it.
+
 ### Changed
 
 - **Drawing and parsing allocate and cost less.** A right-to-left row is
@@ -40,6 +45,22 @@ adheres to [Semantic Versioning](https://semver.org/).
   selection is cleared when its text is removed or torn apart.
 - Insert and delete characters (`CSI Ps @`, `CSI Ps P`) no longer break a wide
   character that moves whole, such as one at the cursor after an insert.
+- Video played with `timg` is faster and no longer piles up old frames. timg
+  uses sixel in go-term by default (`-pk` selects Kitty).
+  - Sixel: a sixel frame took 16 ms to decode, encode and write; it now takes
+    3.5 ms, and allocates 37 KB instead of 9.5 MB. The decoder writes a run of
+    pixels at once and sizes the image from the raster attributes. Image files
+    are written with filter None and fast deflate.
+  - Sixel: an opaque image removes the older images that it covers fully.
+    Before, every frame stayed in the list and was drawn again on each frame, up
+    to 256 images.
+  - Kitty: after an image, the cursor now goes where kitty puts it: right of the
+    image, on its last row. Before, it went to the row below the image. Each
+    `timg -pk` frame then landed one row lower and scrolled the screen.
+  - Kitty: a new image with the same id on the same cells replaces the old one.
+  - Kitty: with `q=2` (no reply), a PNG is written to disk as it came. Before,
+    each frame was decoded and encoded again: 16 ms per 1280x768 frame, now 0.5
+    ms.
 
 ## [0.21.0] - 2026-12-01
 

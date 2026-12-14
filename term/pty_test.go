@@ -226,6 +226,34 @@ func TestBaseChildEnv(t *testing.T) {
 	}
 }
 
+// timg picks sixel in go-term because its detection does not know go-term. Its sixel
+// path goes through libsixel, which prints debug text to the tty on every frame and
+// scrolls the video. TIMG_PIXELATION=kitty sends timg down the Kitty path instead.
+func TestBaseChildEnv_TimgUsesKitty(t *testing.T) {
+	got := baseChildEnv(Cfg{}, []string{"PATH=/bin"})
+	if v := envValue(got, "TIMG_PIXELATION"); v != "kitty" {
+		t.Errorf("TIMG_PIXELATION = %q, want kitty", v)
+	}
+	if n := countKey(got, "TIMG_PIXELATION"); n != 1 {
+		t.Errorf("TIMG_PIXELATION appears %d times, want 1", n)
+	}
+
+	// A value the user already set is their choice; keep it.
+	got = baseChildEnv(Cfg{}, []string{"TIMG_PIXELATION=sixel"})
+	if v := envValue(got, "TIMG_PIXELATION"); v != "sixel" {
+		t.Errorf("inherited TIMG_PIXELATION = %q, want sixel kept", v)
+	}
+	if n := countKey(got, "TIMG_PIXELATION"); n != 1 {
+		t.Errorf("TIMG_PIXELATION appears %d times, want 1", n)
+	}
+
+	// cfg.Env runs after, so an empty entry still removes the default.
+	got = applyCfgEnv(baseChildEnv(Cfg{}, nil), []string{"TIMG_PIXELATION="})
+	if v := envValue(got, "TIMG_PIXELATION"); v != "" {
+		t.Errorf("cfg.Env TIMG_PIXELATION = %q, want empty", v)
+	}
+}
+
 // applyCfgEnv folds caller entries over the defaults in place: the override
 // wins and no duplicate remains for the platform to disambiguate.
 func TestApplyCfgEnvOverrides(t *testing.T) {

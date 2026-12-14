@@ -31,6 +31,18 @@ type parser struct {
 	// kittyPendingSeq stamps each pending transmission with its insertion
 	// order so a full table evicts the oldest (see evictOldestPending).
 	kittyPendingSeq uint64
+	// kittyB64Spare and kittyRawSpare are scratch buffers kept between
+	// transmissions: the base64 of the last finished chunked transfer, and the
+	// bytes it decoded to. A client that sends one image after another (timg plays
+	// a video as one PNG per frame) then reuses them instead of growing two new
+	// buffers per image. Neither is kept past maxKittySpareBytes (see
+	// keepKittySpare), so one large image does not pin its memory for the life of
+	// the pane.
+	kittyB64Spare []byte
+	kittyRawSpare []byte
+	// sixelPix is the pixel buffer of the last decoded sixel image, reused by the
+	// next decode (handleSixel).
+	sixelPix []byte
 
 	// onTitle, if non-nil, is invoked for OSC 0/1/2 (window title).
 	// onReply, if non-nil, is invoked when the parser needs to write

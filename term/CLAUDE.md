@@ -172,16 +172,23 @@ Supports a modern xterm/kitty-compatible subset:
   embedder.
 - DCS: DECRQSS (`m`, `r`, ` q`, `"q` DECSCA, `*x` DECSACE), XTGETTCAP (incl.
   `Smulx`/`Setulc` to advertise styled + colored underlines), sixel graphics,
-  synchronized updates.
+  synchronized updates. An opaque sixel image removes older non-Kitty images it
+  covers fully (`dropImagesUnderOpaque`) — timg plays video as one sixel per
+  frame. Image files go through `encodePNGFile`'s own writer (filter None, fast
+  deflate), not `image/png`'s, whose per-row filter search was most of a frame.
 - APC: Kitty Graphics Protocol (transmit/display/place/delete; PNG, raw
   RGBA/RGB; chunked base64 — the opening chunk's `f=`/`s=`/`v=`/`a=`/`C=` govern
   the whole transfer, continuation chunks carry only `m=` and payload). `C=1`
-  suppresses the post-placement cursor advance on both `a=T` and `a=p`.
-  `c=`/`r=` set the placement's cell footprint; giving only one derives the
-  other from the pixel aspect ratio (`kgpCellRect`). `U=1` creates a _virtual_
-  placement — see below. Not implemented: relative placements (`P=`/`Q=`),
-  z-index (`z=`), source rectangles (`x`/`y`/`w`/`h`), pixel offsets
-  (`X=`/`Y=`).
+  suppresses the post-placement cursor advance on both `a=T` and `a=p`. The
+  advance is kitty's (`kittyCursorPastImage`): right of the image on its last
+  row, wrapping to the next line past the right edge — timg's per-frame
+  `CSI <rows> A` depends on it. A placement replaces an older one with the same
+  id and rectangle (`dropCoveredKittyPlacements`), and a `q=2` PNG skips the Go
+  decode/encode (`kittyPNGPassThrough`). `c=`/`r=` set the placement's cell
+  footprint; giving only one derives the other from the pixel aspect ratio
+  (`kgpCellRect`). `U=1` creates a _virtual_ placement — see below. Not
+  implemented: relative placements (`P=`/`Q=`), z-index (`z=`), source
+  rectangles (`x`/`y`/`w`/`h`), pixel offsets (`X=`/`Y=`).
 
 Unicode placeholders (`U=1`) are a second, cell-driven image layer and the only
 one that survives a layout-managed host (tmux, vim, yazi). A virtual placement
@@ -263,7 +270,9 @@ from `TERM_PROGRAM`. `startPTY` scrubs the host terminal's identity variables
 (`hostTerminalEnvKeys`) so that choice reflects go-term's own advertised
 capabilities rather than whichever emulator launched the app; `cfg.Identity`
 names this terminal in their place (default "go-term", falcon sets "Falcon"),
-and `cfg.Env` is applied after the scrub, so an embedder or the config file's
+`baseChildEnv` adds `TIMG_PIXELATION=kitty` unless the parent sets it (timg
+otherwise picks sixel and libsixel prints to the tty on every frame), and
+`cfg.Env` is applied after the scrub, so an embedder or the config file's
 `[env]` section can still declare (or override) an identity.
 
 When extending: add cases in the appropriate `parser_*.go` file. Don't let

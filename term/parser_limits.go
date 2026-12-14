@@ -61,6 +61,17 @@ const maxAPCBytes = 8192
 // this cap is only ever reached by a stream sending more than it declared.
 const maxKittyImageBytes = 32 << 20
 
+// maxKittySpareBytes is the largest scratch buffer the parser keeps between Kitty
+// transmissions (parser.kittyB64Spare, parser.kittyRawSpare). 4 MiB holds the base64
+// of a full-window PNG frame on a large display, so video playback reuses its
+// buffers, and keeps an idle pane's cost to at most 8 MiB.
+const maxKittySpareBytes = 4 << 20
+
+// maxSixelSpareBytes is the largest decoded sixel pixel buffer the parser keeps for
+// the next decode (parser.sixelPix). 16 MiB holds a 2048x2048 frame, so a full-screen
+// sixel video on a large display reuses its buffer.
+const maxSixelSpareBytes = 16 << 20
+
 // maxKittyPendingBytes caps the base64 buffered across *all* in-flight KGP
 // transmissions. Without it maxKittyPendingChunks abandoned transfers could
 // each hold maxKittyImageBytes — 2 GiB of live buffers per pane. 64 MiB lets

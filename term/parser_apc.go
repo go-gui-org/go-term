@@ -5,6 +5,7 @@ import (
 	"compress/zlib"
 	"encoding/base64"
 	"image"
+	"image/png"
 	"io"
 	"os"
 	"strconv"
@@ -310,6 +311,9 @@ func (p *parser) kittyAccumulate(params kgpParams, rawB64 []byte) {
 			p.evictOldestPending()
 		}
 		pend.params = params
+		// Start from the spare buffer the last transfer left, so a stream of
+		// images does not grow a new buffer (by repeated doubling) per image.
+		pend.b64, p.kittyB64Spare = p.kittyB64Spare[:0], nil
 		p.putKittyPending(id, pend)
 	}
 	if len(rawB64) > 0 {
@@ -363,6 +367,18 @@ func (p *parser) kittyAccumulate(params kgpParams, rawB64 []byte) {
 		return
 	}
 	p.kittyFinish(params, id, pend.b64)
+	// kittyFinish keeps no reference to the base64 (every decode copies out of
+	// it), so the buffer can serve the next transfer.
+	p.kittyB64Spare = keepKittySpare(pend.b64)
+}
+
+// keepKittySpare returns buf emptied for reuse, or nil when it is too large to keep
+// (maxKittySpareBytes).
+func keepKittySpare(buf []byte) []byte {
+	if cap(buf) > maxKittySpareBytes {
+		return nil
+	}
+	return buf[:0]
 }
 
 // putKittyPending stores pend under id, keeping kittyPendingBytes in step with
@@ -470,7 +486,16 @@ func (p *parser) kittyFinish(params kgpParams, id uint32, assembledB64 []byte) {
 		// len(assembledB64) is always a safe upper bound for both padded and raw
 		// base64 (raw with len%4!=0 decodes to more bytes than StdEncoding.DecodedLen
 		// estimates, which would silently truncate the output).
-		dst := make([]byte, len(assembledB64))
+		//
+		// The buffer is the parser's spare when it is large enough. raw does not
+		// outlive this call: the decoders copy out of it and the pass-through
+		// writes it to a file before returning.
+		dst := p.kittyRawSpare
+		if cap(dst) < len(assembledB64) {
+			dst = make([]byte, len(assembledB64))
+		}
+		dst = dst[:len(assembledB64)]
+		defer func() { p.kittyRawSpare = keepKittySpare(dst) }()
 		n, err := base64.StdEncoding.Decode(dst, assembledB64)
 		if err != nil {
 			n, err = base64.RawStdEncoding.Decode(dst, assembledB64)
@@ -483,24 +508,28 @@ func (p *parser) kittyFinish(params kgpParams, id uint32, assembledB64 []byte) {
 	if params.zlib && raw != nil {
 		raw = kittyInflate(raw, kittyInflateLimit(params))
 	}
-	img := p.kittyDecodeImage(params, raw)
-	if img == nil {
-		p.kittyReply(id, params.quiet, false)
-		return
-	}
-	path := encodePNGFile(img, p.graphicsDir)
+	path, w, h := p.kittyPNGPassThrough(params, raw)
 	if path == "" {
-		p.kittyReply(id, params.quiet, false)
-		return
+		img := p.kittyDecodeImage(params, raw)
+		if img == nil {
+			p.kittyReply(id, params.quiet, false)
+			return
+		}
+		path = encodePNGFile(img, p.graphicsDir)
+		if path == "" {
+			p.kittyReply(id, params.quiet, false)
+			return
+		}
+		b := img.Bounds()
+		w, h = b.Dx(), b.Dy()
 	}
 
-	b := img.Bounds()
 	if id != 0 {
-		p.kittyStoreImage(id, path, b.Dx(), b.Dy())
+		p.kittyStoreImage(id, path, w, h)
 	}
 
 	if params.action == 'T' || id == 0 {
-		if !p.kittyDisplay(path, b.Dx(), b.Dy(), id, params) {
+		if !p.kittyDisplay(path, w, h, id, params) {
 			p.kittyReply(id, params.quiet, false)
 			return
 		}
@@ -509,8 +538,41 @@ func (p *parser) kittyFinish(params kgpParams, id uint32, assembledB64 []byte) {
 	p.kittyReply(id, params.quiet, true)
 }
 
+// kittyPNGPassThrough writes a client's PNG to the graphics directory as it came,
+// without decoding it to pixels and encoding it again. It returns the file path and
+// the size from the PNG header, or "" when the transmission must take the full decode
+// in kittyFinish instead.
+//
+// A video player (timg) sends one full-window PNG per frame. The full path costs a Go
+// PNG decode and a Go PNG encode per frame on the reader goroutine, under Grid.Mu, and
+// the renderer then decodes the file a third time. The encode alone took most of a
+// 60 Hz frame budget on a 1280x768 frame.
+//
+// Only q=2 takes this path. The full decode is what finds a corrupt PNG body, and the
+// only effect of finding it is the EINVAL reply, which q=2 suppresses. A bad body that
+// gets through draws nothing: the renderer decodes the file with its own size limits.
+// The header is still checked here, so a payload that is not a PNG, or is larger than
+// maxSixelWidth x maxSixelHeight, is refused as before.
+func (p *parser) kittyPNGPassThrough(params kgpParams, raw []byte) (string, int, int) {
+	if params.format != 100 || params.quiet != 2 || len(raw) == 0 {
+		return "", 0, 0
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(raw))
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 ||
+		cfg.Width > maxSixelWidth || cfg.Height > maxSixelHeight {
+		// Not a PNG (f=100 also accepts any format decodeImageBytes knows) or too
+		// large: the full path decides, and refuses what it cannot draw.
+		return "", 0, 0
+	}
+	path := writePNGBytesFile(raw, p.graphicsDir)
+	if path == "" {
+		return "", 0, 0
+	}
+	return path, cfg.Width, cfg.Height
+}
+
 // kittyDisplay shows the image at path: normally by registering a placement at
-// the cursor and advancing past it (one Newline per row it covers), or — when
+// the cursor and moving the cursor past it (kittyCursorPastImage), or — when
 // the client asked for a virtual placement (U=1) — by recording it in the
 // grid's virtual store, where it waits for placeholder cells to name it.
 // noCursor (C=1) skips the advance, leaving the client's own positioning
@@ -543,14 +605,36 @@ func (p *parser) kittyDisplay(
 		return true
 	}
 
-	_, placedRows := p.g.AddGraphicKitty(path, widthPx, heightPx, cols, rows, id)
-	if params.noCursor {
+	originC := p.g.viewCol() // where addGraphicCells anchors the placement
+	placedCols, placedRows := p.g.AddGraphicKitty(path, widthPx, heightPx, cols, rows, id)
+	if params.noCursor || placedRows <= 0 {
 		return true
 	}
-	for range placedRows {
+	p.kittyCursorPastImage(originC, placedCols, placedRows)
+	return true
+}
+
+// kittyCursorPastImage moves the cursor past a placement the way kitty does: right by
+// the image's column count and down by its row count minus one, so the cursor ends
+// just right of the image on its last row. When that is past the right edge it wraps
+// to the first column of the next line. Rows past the bottom margin scroll, as a
+// Newline does. This is kitty's handle_put_command (graphics.c) plus the bounds fix-up
+// in screen_handle_graphics_command (screen.c).
+//
+// The exact row matters to clients that draw over their last image. timg plays a video
+// as ESC[<rows>A + image + "\n" per frame; that returns to the frame's first row only
+// when the cursor ended on the image's last row. One Newline per image row (the old
+// policy here) put each frame one row lower and scrolled the screen once per frame.
+func (p *parser) kittyCursorPastImage(originC, cols, rows int) {
+	for range rows - 1 {
 		p.g.Newline()
 	}
-	return true
+	if c := originC + cols; c < p.g.Cols {
+		p.g.MoveCursor(p.g.CursorR, c)
+		return
+	}
+	p.g.CarriageReturn()
+	p.g.Newline()
 }
 
 // kittyStoreImage records the PNG at path in the off-screen store under id,
