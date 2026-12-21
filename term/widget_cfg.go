@@ -246,6 +246,12 @@ type Cfg struct {
 	// terminal that silently dropped those requests would be the surprise.
 	CursorLocked bool
 
+	// NoSmoothScroll makes a mouse-wheel notch jump its full distance in one
+	// frame. By default the viewport eases there in about 200 ms. Trackpad and
+	// scrollbar scrolling are not affected. Negative, so that the zero value
+	// keeps smooth scrolling on.
+	NoSmoothScroll bool
+
 	// MiddleClickPaste enables pasting with the middle mouse button: the X11
 	// PRIMARY selection where one exists, the clipboard otherwise. Off by
 	// default because it is a Unix convention rather than a universal one —

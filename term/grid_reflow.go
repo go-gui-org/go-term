@@ -776,7 +776,7 @@ func (g *grid) Resize(rows, cols int) {
 	g.Bottom = rows - 1
 	g.Left, g.Right, g.pendingInset = 0, cols-1, 0
 	g.ViewOffset = 0
-	g.ViewSubPx = 0
+	g.ViewSubPx, g.ViewGlidePx = 0, 0
 
 	delta := g.Scrollback.Len() - oldSbLen
 	total := g.Scrollback.Len() + rows

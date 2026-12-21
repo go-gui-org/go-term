@@ -612,6 +612,14 @@ type grid struct {
 	// 0 ≤ ViewSubPx < cellH; with ViewOffset gives the exact scroll position.
 	ViewSubPx float32
 
+	// ViewGlidePx is the distance in pixels that an eased mouse-wheel scroll
+	// still has to travel: positive = back into scrollback. It is a distance
+	// and not a target position, so it stays correct when output arrives
+	// mid-glide and the scrollback pin moves ViewOffset. stepGlide consumes
+	// it. Every absolute viewport move must zero it, or the view would keep
+	// scrolling after the jump.
+	ViewGlidePx float32
+
 	// Kitty Keyboard Protocol state. KittyKeyFlags is the current effective
 	// flags bitset (0 = legacy mode). Flag bits:
 	//   1 (bit 0) — disambiguate escape codes (Tab≠Ctrl+I, Enter≠Ctrl+M, …)

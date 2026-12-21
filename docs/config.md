@@ -87,6 +87,7 @@ put their ligatures in `calt`. The value accepts `on`, `off`, `true`, `false`,
 | `scrollbar`          | number   | `4`                    | Scrollbar thumb width in px. Negative hides the scrollbar                                                                       |
 | `minimum-contrast`   | number   | `1` (off)              | WCAG contrast ratio, `1`–`21`, that text is forced to reach against its cell background                                         |
 | `middle-click-paste` | boolean  | on for Linux, else off | Paste with the middle mouse button — see [Selection and mouse](#selection-and-mouse)                                            |
+| `smooth-scroll`      | boolean  | on                     | Ease a mouse-wheel notch over about 200 ms. Off makes it jump                                                                   |
 | `notify-after`       | duration | `0` (off)              | Notify when a command that ran this long finishes while you are looking elsewhere — see [Shell integration](#shell-integration) |
 | `cursor-style`       | enum     | `block`                | `block`, `underline`, `bar` — see [Cursor](#cursor)                                                                             |
 | `cursor-blink`       | boolean  | off                    | Whether the cursor blinks — see [Cursor](#cursor)                                                                               |
@@ -100,6 +101,7 @@ bell               = auto
 scrollbar          = 4
 minimum-contrast   = 1
 middle-click-paste = true
+smooth-scroll      = on
 cursor-style       = block
 cursor-blink       = off
 cursor-lock        = false

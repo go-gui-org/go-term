@@ -214,6 +214,9 @@ const configStub = `# go-term configuration.
 # Paste with the middle mouse button. On by default for Linux only.
 # middle-click-paste = off
 
+# Ease a mouse-wheel notch into place. Off makes the view jump.
+# smooth-scroll = on
+
 # Notify when a command that ran this long finishes while you are looking
 # elsewhere. Needs shell integration; 0 disables. "30s" and "2m" work too.
 # notify-after = 0

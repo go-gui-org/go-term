@@ -319,7 +319,7 @@ func (g *grid) ScrollDown(n int) { g.scrollDownRegion(n) }
 // math.MinInt/MaxInt (e.g. derived from NaN/Inf wheel deltas) would
 // overflow ViewOffset+delta before clamp, so detect the wrap.
 // ViewSubPx is zeroed so integer jumps (PgUp/PgDn, jump-to-mark) land
-// cleanly on row boundaries.
+// cleanly on row boundaries, and any wheel glide is cancelled.
 func (g *grid) ScrollView(delta int) {
 	max := g.Scrollback.Len()
 	switch {
@@ -330,7 +330,7 @@ func (g *grid) ScrollView(delta int) {
 	default:
 		g.ViewOffset = clamp(g.ViewOffset+delta, 0, max)
 	}
-	g.ViewSubPx = 0
+	g.ViewSubPx, g.ViewGlidePx = 0, 0
 }
 
 // viewLive reports whether the viewport is exactly at the live bottom: no
@@ -375,19 +375,19 @@ func (g *grid) scrollTopTo(contentRow int) {
 	} else {
 		g.ViewOffset = clamp(sb-contentRow, 0, sb)
 	}
-	g.ViewSubPx = 0
+	g.ViewSubPx, g.ViewGlidePx = 0, 0
 }
 
 // ResetView snaps the viewport back to the live grid.
 func (g *grid) ResetView() {
 	g.ViewOffset = 0
-	g.ViewSubPx = 0
+	g.ViewSubPx, g.ViewGlidePx = 0, 0
 }
 
 // ScrollViewTop moves the viewport to the oldest scrollback row.
 func (g *grid) ScrollViewTop() {
 	g.ViewOffset = g.Scrollback.Len()
-	g.ViewSubPx = 0
+	g.ViewSubPx, g.ViewGlidePx = 0, 0
 }
 
 // SetViewFractional positions the viewport at a fractional row offset from
@@ -409,4 +409,80 @@ func (g *grid) SetViewFractional(off, cellH float32) {
 	rows := int(off)
 	g.ViewOffset = rows
 	g.ViewSubPx = (off - float32(rows)) * cellH
+	g.ViewGlidePx = 0
+}
+
+const (
+	// glideTau is the time constant of the wheel ease in seconds. It is
+	// go-gui's value (25% of the remaining distance per 16 ms), so the terminal
+	// decelerates like every other scroll container.
+	glideTau = 0.0556
+	// glideDonePx: with less than this left, apply the rest and stop.
+	glideDonePx = 0.5
+	// glideMaxStep caps the dt of one step, in seconds, so a stalled frame
+	// does not jump most of the way at once.
+	glideMaxStep = 0.05
+	// viewSnapPx is how close to a row boundary a finished scroll must be to
+	// land exactly on it.
+	viewSnapPx = 1.0 / 64
+)
+
+// stepGlide advances an eased wheel scroll by dt seconds and reports whether
+// distance remains. The step is exponential in dt, so the curve is the same
+// in time at any tick rate. A non-positive or NaN dt moves nothing. An
+// unusable cellH or distance drops the glide. Caller holds Mu.
+func (g *grid) stepGlide(dt, cellH float32) bool {
+	glide := float64(g.ViewGlidePx)
+	ch := float64(cellH)
+	if !(ch > 0) || math.IsInf(ch, 0) || math.IsNaN(glide) || math.IsInf(glide, 0) {
+		g.ViewGlidePx = 0
+		return false
+	}
+	g.clampGlide(cellH)
+	glide = float64(g.ViewGlidePx)
+	if math.Abs(glide) < viewSnapPx {
+		g.ViewGlidePx = 0
+		g.snapViewRow(cellH)
+		return false
+	}
+	if !(dt > 0) {
+		g.ViewGlidePx = float32(glide)
+		return true
+	}
+	move := glide * -math.Expm1(-float64(min(dt, glideMaxStep))/glideTau)
+	if math.Abs(glide-move) < glideDonePx {
+		move = glide
+	}
+	left := float32(glide - move)
+	g.ScrollViewPx(float32(move), cellH)
+	g.ViewGlidePx = left
+	if left == 0 {
+		g.snapViewRow(cellH)
+		return false
+	}
+	return true
+}
+
+// clampGlide drops the part of ViewGlidePx that reaches past either end of
+// history. Kept, it would have to be used up first by a notch in the opposite
+// direction. Call it after each change to the distance. Caller holds Mu.
+func (g *grid) clampGlide(cellH float32) {
+	ch := float64(cellH)
+	pos := float64(g.ViewOffset)*ch + float64(g.ViewSubPx)
+	maxPx := float64(g.Scrollback.Len()) * ch
+	g.ViewGlidePx = float32(max(-pos, min(float64(g.ViewGlidePx), maxPx-pos)))
+}
+
+// snapViewRow moves the viewport onto a row boundary when it is within
+// viewSnapPx of one. Float residue of a fraction of a pixel would otherwise
+// leave viewLive false at the bottom: the cursor stays hidden and the view
+// stops following output. Caller holds Mu.
+func (g *grid) snapViewRow(cellH float32) {
+	switch {
+	case g.ViewSubPx < viewSnapPx:
+		g.ViewSubPx = 0
+	case cellH-g.ViewSubPx < viewSnapPx:
+		g.ViewSubPx = 0
+		g.ViewOffset = min(g.ViewOffset+1, g.Scrollback.Len())
+	}
 }

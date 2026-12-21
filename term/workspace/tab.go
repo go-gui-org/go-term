@@ -144,6 +144,7 @@ func (t *tab) termCfg(w *gui.Window, cfg Cfg, panelID, dir string, hooks paneHoo
 		CursorLocked:    cfg.opts.cursorLocked,
 
 		MiddleClickPaste: cfg.opts.middleClickPaste,
+		NoSmoothScroll:   cfg.opts.noSmoothScroll,
 		// Already on the main thread: Term hops the reader goroutine through
 		// its own QueueCommand before calling this (term/widget_notify.go).
 		// A second hop here would only cost a closure per title and delay the

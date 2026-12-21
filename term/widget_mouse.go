@@ -1250,6 +1250,7 @@ func (t *Term) onMouseScroll(ctx gui.EventCtx) {
 	// a momentum coast. Cancel immediately so the user gets instant control.
 	if ctx.Event.ScrollY == 0 {
 		t.cancelMomentum()
+		t.cancelGlide()
 		return
 	}
 	snap := t.mouseSnap()
@@ -1289,26 +1290,20 @@ func (t *Term) onMouseScroll(ctx gui.EventCtx) {
 	// wheel behavior throughout, matching the pre-flag feel.
 	isMouseWheel := !ctx.Event.ScrollPrecise
 
-	// Pixel-perfect scroll: pass the raw scaled delta directly to ScrollViewPx
-	// which accumulates it into ViewOffset + ViewSubPx. No integer truncation.
 	deltaPx := ctx.Event.ScrollY * t.scrollSensitivity(ctx.Event.ScrollPrecise)
-	changed := func() bool {
-		t.grid.Mu.Lock()
-		defer t.grid.Mu.Unlock()
-		prevOff, prevSub := t.grid.ViewOffset, t.grid.ViewSubPx
-		t.grid.ScrollViewPx(deltaPx, t.cellH)
-		return t.grid.ViewOffset != prevOff || t.grid.ViewSubPx != prevSub
-	}()
-	if changed {
-		t.scheduleViewUpdate(ctx.Window)
-	}
 
-	// Mouse wheel: no momentum. Cancel any in-progress coast and return.
+	// Mouse wheel: no momentum. Cancel any in-progress coast, then ease the
+	// viewport to the new position.
 	if isMouseWheel {
 		t.cancelMomentum()
+		t.wheelScroll(ctx.Window, deltaPx)
 		ctx.Consume()
 		return
 	}
+
+	// Trackpad. The finger takes over from a wheel glide still in flight.
+	t.cancelGlide()
+	t.scrollViewBy(ctx.Window, deltaPx)
 
 	// Coast velocity tracks the *latest* sample, not the gesture peak.
 	// macOS already delivers its own momentum phase as a decaying stream of
@@ -1341,6 +1336,119 @@ func (t *Term) onMouseScroll(ctx gui.EventCtx) {
 		t.momentum.timer.Reset(coastDelay)
 	}
 	ctx.Consume()
+}
+
+// scrollViewBy moves the viewport by deltaPx at once. Pixel-perfect: the raw
+// scaled delta goes to ScrollViewPx, which accumulates it into ViewOffset and
+// ViewSubPx with no integer truncation.
+func (t *Term) scrollViewBy(w *gui.Window, deltaPx float32) {
+	changed := func() bool {
+		t.grid.Mu.Lock()
+		defer t.grid.Mu.Unlock()
+		prevOff, prevSub := t.grid.ViewOffset, t.grid.ViewSubPx
+		t.grid.ScrollViewPx(deltaPx, t.cellH)
+		return t.grid.ViewOffset != prevOff || t.grid.ViewSubPx != prevSub
+	}()
+	if changed {
+		t.scheduleViewUpdate(w)
+	}
+}
+
+// glideStep is the dt of the step a wheel event takes itself, and the cadence
+// the ease is nominally described at.
+const glideStep = 16 * time.Millisecond
+
+// glideID names this pane's glide animation. Unique per Term, so split panes
+// in one window glide independently.
+func (t *Term) glideID() string { return t.canvasID + "-glide" }
+
+// wheelScroll scrolls by one wheel event. With smooth scrolling on, the delta
+// is added to grid.ViewGlidePx and a go-gui animation eases it out; otherwise,
+// or with no window to animate on, the view jumps. It also jumps in copy mode:
+// the copy bar covers exactly one row, so a sub-row offset would leave a blank
+// band under it. Main-thread only.
+//
+// The animation ticks at the display rate, runs its callback on the main
+// thread and costs nothing once removed. momentumLoop is not used: its fixed
+// 16 ms ticker beats against a 120 Hz display, and pointer motion cancels it,
+// which would cut a notch short.
+func (t *Term) wheelScroll(w *gui.Window, deltaPx float32) {
+	if t.cfg.NoSmoothScroll || t.copy.active || w == nil {
+		t.scrollViewBy(w, deltaPx)
+		func() {
+			t.grid.Mu.Lock()
+			defer t.grid.Mu.Unlock()
+			t.grid.snapViewRow(t.cellH)
+		}()
+		return
+	}
+	var idle, active, moved bool
+	func() {
+		g := t.grid
+		g.Mu.Lock()
+		defer g.Mu.Unlock()
+		idle = g.ViewGlidePx == 0
+		g.ViewGlidePx += deltaPx
+		g.clampGlide(t.cellH)
+		// A running glide already has a tick on the way.
+		if !idle {
+			return
+		}
+		// Step once now, so the frame for this event already moves.
+		prevOff, prevSub := g.ViewOffset, g.ViewSubPx
+		active = g.stepGlide(float32(glideStep.Seconds()), t.cellH)
+		moved = g.ViewOffset != prevOff || g.ViewSubPx != prevSub
+	}()
+	if moved {
+		t.scheduleViewUpdate(w)
+	}
+	if !idle || !active {
+		return
+	}
+	t.glideAt = time.Now()
+	w.AnimationAdd(&gui.Animate{
+		AnimID:  t.glideID(),
+		Repeat:  true,
+		Refresh: gui.AnimationRefreshRenderOnly,
+		Callback: func(_ *gui.Animate, w *gui.Window) {
+			t.glideTick(w, time.Now())
+		},
+	})
+}
+
+// glideTick advances the glide to now and removes the animation once nothing
+// is left to travel or the Term is closed. Main-thread only.
+func (t *Term) glideTick(w *gui.Window, now time.Time) {
+	var active, moved bool
+	if !t.closed.Load() {
+		dt := float32(now.Sub(t.glideAt).Seconds())
+		t.glideAt = now
+		func() {
+			g := t.grid
+			g.Mu.Lock()
+			defer g.Mu.Unlock()
+			prevOff, prevSub := g.ViewOffset, g.ViewSubPx
+			active = g.stepGlide(dt, t.cellH)
+			moved = g.ViewOffset != prevOff || g.ViewSubPx != prevSub
+		}()
+	}
+	if !active {
+		w.AnimationRemove(t.glideID())
+	}
+	if moved {
+		// No layout invalidation: the canvas reads drawVersion through
+		// VersionFn, so the animation's render-only refresh repaints it.
+		t.showScrollbar()
+		t.bumpVersion()
+	}
+}
+
+// cancelGlide drops the distance a wheel glide still has to travel. The
+// animation removes itself on its next tick.
+func (t *Term) cancelGlide() {
+	t.grid.Mu.Lock()
+	defer t.grid.Mu.Unlock()
+	t.grid.ViewGlidePx = 0
 }
 
 // cancelMomentum stops any in-progress momentum coast immediately.

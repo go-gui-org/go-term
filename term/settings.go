@@ -117,6 +117,32 @@ func (t *Term) SetBellMode(m BellMode) { t.bellMode.Store(int32(m)) }
 // the next click, so a config reload needs no redraw.
 func (t *Term) SetMiddleClickPaste(on bool) { t.cfg.MiddleClickPaste = on }
 
+// SetSmoothScroll turns eased mouse-wheel scrolling on or off on a live
+// terminal, the inverse of Cfg.NoSmoothScroll. Turning it off mid-glide moves
+// the remaining distance at once. Main-thread only.
+func (t *Term) SetSmoothScroll(on bool) {
+	t.cfg.NoSmoothScroll = !on
+	if on {
+		return
+	}
+	moved := func() bool {
+		g := t.grid
+		g.Mu.Lock()
+		defer g.Mu.Unlock()
+		if g.ViewGlidePx == 0 {
+			return false
+		}
+		g.ScrollViewPx(g.ViewGlidePx, t.cellH)
+		g.ViewGlidePx = 0
+		g.snapViewRow(t.cellH)
+		return true
+	}()
+	if moved {
+		t.bumpVersion()
+		t.queueCommand(func(w *gui.Window) { w.InvalidateLayout() })
+	}
+}
+
 // SetMinimumContrast changes the render-time contrast floor on a live
 // terminal, mirroring Cfg.MinimumContrast. A ratio at or below 1 turns the
 // clamp off; a non-finite value is ignored. Main-thread only.

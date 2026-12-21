@@ -942,6 +942,10 @@ func TestOnMouseScroll_WheelNotchTravelsThreeRows(t *testing.T) {
 	tm.grid.ViewSubPx = 0
 	tm.grid.Mu.Unlock()
 
+	// Instant path. The eased landing is covered by
+	// TestSmoothScroll_NotchGlidesThreeRows.
+	tm.cfg.NoSmoothScroll = true
+
 	// One notch, as every backend now reports it.
 	tm.onMouseScroll(gui.EventCtx{Layout: nil, Event: &gui.Event{ScrollY: 3}, Window: &gui.Window{}})
 
