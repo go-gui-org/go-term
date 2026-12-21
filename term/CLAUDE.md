@@ -412,14 +412,14 @@ focus comes back by a click (`claimFocusOnPress`) or `SetFocused`. Use
   `Action`/`KeyMap`/`SetKeyBindings`/`KeyBindings`/`ParseAction` (rebindable
   Term-level shortcuts), and the live setters a config reload needs —
   `SetTextStyle`, `SetScrollbackRows`, `SetBellMode`, `SetScrollbarWidth`,
-  `SetMiddleClickPaste`, `SetMinimumContrast`, `SetNotifyAfter`, plus
-  `CursorStyle` (`CursorStyleBlock`/`Underline`/`Bar`) with
-  `SetCursorStyle`/`SetCursorBlink`/`SetCursorLocked` — the cursor appearance a
-  config file drives. Style and blink are _defaults_ (what `reset` restores),
-  never draw-time overrides; the lock is the separate axis that decides whether
-  a child's DECSCUSR is honored, and it is enforced in `ApplyDECSCUSR` so the
-  draw path and DECRQSS stay in agreement, plus `FocusID` (pane identity for
-  click routing) and the font-zoom quartet
+  `SetMiddleClickPaste`, `SetSmoothScroll`, `SetMinimumContrast`,
+  `SetNotifyAfter`, plus `CursorStyle` (`CursorStyleBlock`/`Underline`/`Bar`)
+  with `SetCursorStyle`/`SetCursorBlink`/`SetCursorLocked` — the cursor
+  appearance a config file drives. Style and blink are _defaults_ (what `reset`
+  restores), never draw-time overrides; the lock is the separate axis that
+  decides whether a child's DECSCUSR is honored, and it is enforced in
+  `ApplyDECSCUSR` so the draw path and DECRQSS stay in agreement, plus `FocusID`
+  (pane identity for click routing) and the font-zoom quartet
   `AdjustFontSize`/`SetFontSize`/`ResetFontSize`/`FontSize`, plus
   `ActivityKind`/`Cfg.OnActivity` — the pane-event tap a tab bar needs for its
   bell and command-result indicators (bells and OSC 133 command ends only;

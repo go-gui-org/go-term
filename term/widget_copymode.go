@@ -41,7 +41,7 @@ func (t *Term) enterCopyMode(w *gui.Window) {
 		// The copy bar reserves whole rows off the top of the canvas, so a
 		// sub-pixel scroll offset would slide the content out from under it and
 		// leave a gap. Snap to a row boundary on entry.
-		g.ViewSubPx = 0
+		g.ViewSubPx, g.ViewGlidePx = 0, 0
 		g.ClearSelection()
 		// Start where the user is looking: the terminal cursor, in content
 		// coordinates so it stays put as the viewport moves.

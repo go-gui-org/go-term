@@ -47,6 +47,7 @@ type workspaceConfig struct {
 	notifyAfter time.Duration
 
 	middleClickPaste bool // [general] middle-click-paste
+	smoothScroll     bool // [general] smooth-scroll
 
 	// disableLigatures is [font] disable-ligatures. No "has" flag: false is
 	// the default (ligatures on), and a reload recomputes from the pristine
@@ -66,6 +67,7 @@ type workspaceConfig struct {
 	hasScrollbar        bool
 	hasBell             bool
 	hasMiddleClickPaste bool
+	hasSmoothScroll     bool
 	hasNotifyAfter      bool
 	hasCursorStyle      bool
 	hasCursorBlink      bool
@@ -267,6 +269,12 @@ func (c *workspaceConfig) setGeneral(key, val string) error {
 			return fmt.Errorf("middle-click-paste %q: want true|false", val)
 		}
 		c.middleClickPaste, c.hasMiddleClickPaste = b, true
+	case "smooth-scroll":
+		b, ok := parseConfigBool(val)
+		if !ok {
+			return fmt.Errorf("smooth-scroll %q: want true|false", val)
+		}
+		c.smoothScroll, c.hasSmoothScroll = b, true
 	case "cursor-style":
 		st, ok := parseCursorStyle(val)
 		if !ok {
@@ -554,6 +562,9 @@ type termOpts struct {
 	// at spawn — so it reaches new panes only.
 	env []string
 
+	// noSmoothScroll is negative so that the zero value is the default, on.
+	noSmoothScroll bool
+
 	// middleClickPaste defaults to the platform convention rather than to
 	// false, so it is always set explicitly by applySettings.
 	middleClickPaste bool
@@ -616,6 +627,9 @@ func applySettings(base Cfg, fc workspaceConfig, keys term.KeyMap) Cfg {
 	}
 	if fc.hasCursorLock {
 		out.opts.cursorLocked = fc.cursorLock
+	}
+	if fc.hasSmoothScroll {
+		out.opts.noSmoothScroll = !fc.smoothScroll
 	}
 	out.opts.middleClickPaste = defaultMiddleClickPaste()
 	if fc.hasMiddleClickPaste {

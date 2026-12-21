@@ -8,6 +8,9 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Smooth mouse-wheel scrolling. A notch still moves three rows, but the view
+  eases there in about 200 ms. It is on by default. `smooth-scroll = off`
+  (`Cfg.NoSmoothScroll`, `SetSmoothScroll`) restores the jump.
 - Insert column and delete column (DECIC `CSI Pn ' }`, DECDC `CSI Pn ' ~`). They
   shift the columns from the cursor to the right margin on each row of the
   scroll region. (#354)

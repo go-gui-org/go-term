@@ -402,6 +402,9 @@ func (ws *Workspace) applyTermSettings(prev Cfg) {
 			if prev.opts.middleClickPaste != cur.opts.middleClickPaste {
 				tm.SetMiddleClickPaste(cur.opts.middleClickPaste)
 			}
+			if prev.opts.noSmoothScroll != cur.opts.noSmoothScroll {
+				tm.SetSmoothScroll(!cur.opts.noSmoothScroll)
+			}
 			if prev.opts.notifyAfter != cur.opts.notifyAfter {
 				tm.SetNotifyAfter(cur.opts.notifyAfter)
 			}

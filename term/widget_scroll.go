@@ -42,9 +42,10 @@ func (t *Term) scrollbarClick(e *gui.Event, w *gui.Window) bool {
 		return false
 	}
 
-	// Grabbing the thumb takes over the viewport; cancel any coasting
-	// momentum so it doesn't fight the drag.
+	// Grabbing the thumb takes over the viewport; cancel any coasting momentum
+	// or wheel glide so neither one fights the drag.
 	t.cancelMomentum()
+	t.cancelGlide()
 
 	sb, rows, viewOffsetVal := func() (int, int, float32) {
 		t.grid.Mu.Lock()
@@ -126,9 +127,9 @@ func (t *Term) snapToLive() {
 	t.grid.Mu.Lock()
 	defer t.grid.Mu.Unlock()
 	t.grid.ClearSelection()
-	if !t.grid.viewLive() {
-		t.grid.ResetView()
-	}
+	// Unconditional: a wheel glide can pass through the live view with
+	// distance left, and input must cancel it there too.
+	t.grid.ResetView()
 }
 
 // scrollByPage moves the viewport one page (rows-1) in `dir` direction.
@@ -335,13 +336,7 @@ func (t *Term) searchJump(forward bool, w *gui.Window) {
 		g := t.grid
 		g.Mu.Lock()
 		defer g.Mu.Unlock()
-		sb := g.Scrollback.Len()
-		if pos.Row-sb >= 0 {
-			g.ViewOffset = 0
-		} else {
-			g.ViewOffset = clamp(sb-pos.Row, 0, sb)
-		}
-		g.ViewSubPx = 0
+		g.scrollTopTo(pos.Row)
 	}()
 	t.scheduleViewUpdate(w)
 }

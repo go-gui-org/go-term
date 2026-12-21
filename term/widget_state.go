@@ -467,6 +467,9 @@ type Term struct {
 
 	momentum momentumState
 
+	// glideAt is when the wheel glide was last stepped. Main-thread only.
+	glideAt time.Time
+
 	// ime tracks IME composition state and widget position for
 	// candidate-window placement. See imeState doc.
 	ime imeState
