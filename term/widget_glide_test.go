@@ -172,3 +172,39 @@ func TestSmoothScroll_ScrollbarGrabCancels(t *testing.T) {
 		t.Errorf("glide %v survived the grab at offset=%d sub=%v", glide, off, sub)
 	}
 }
+
+// Travel past either end is discarded when the notch arrives, so the next notch
+// the other way moves at once. No tick runs between the notches here.
+func TestSmoothScroll_OutwardNotchAtEndIsDiscarded(t *testing.T) {
+	for name, c := range map[string]struct {
+		start, want int
+		out         float32
+	}{
+		"oldest": {start: 49, out: 3, want: 47},
+		"live":   {start: 1, out: -3, want: 3},
+	} {
+		tm, w := glideTerm()
+		tm.grid.ViewOffset = c.start
+		wheel(tm, w, c.out)
+		wheel(tm, w, c.out)
+		wheel(tm, w, -c.out)
+		finishGlide(t, tm, w)
+		if off, sub, _ := viewState(tm); off != c.want || sub != 0 {
+			t.Errorf("%s: offset=%d sub=%v, want %d", name, off, sub, c.want)
+		}
+	}
+}
+
+// The copy bar covers exactly one row, and a sub-row offset would leave a blank
+// band under it, so the wheel moves whole rows in copy mode.
+func TestSmoothScroll_CopyModeStaysRowAligned(t *testing.T) {
+	tm, w := glideTerm()
+	tm.copy.active = true
+	wheel(tm, w, 3)
+	if off, sub, glide := viewState(tm); off != 3 || sub != 0 || glide != 0 {
+		t.Errorf("offset=%d sub=%v glide=%v, want 3 rows at once", off, sub, glide)
+	}
+	if w.HasAnimation(tm.glideID()) {
+		t.Error("animation registered in copy mode")
+	}
+}

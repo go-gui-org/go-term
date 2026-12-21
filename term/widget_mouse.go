@@ -1364,14 +1364,16 @@ func (t *Term) glideID() string { return t.canvasID + "-glide" }
 
 // wheelScroll scrolls by one wheel event. With smooth scrolling on, the delta
 // is added to grid.ViewGlidePx and a go-gui animation eases it out; otherwise,
-// or with no window to animate on, the view jumps. Main-thread only.
+// or with no window to animate on, the view jumps. It also jumps in copy mode:
+// the copy bar covers exactly one row, so a sub-row offset would leave a blank
+// band under it. Main-thread only.
 //
 // The animation ticks at the display rate, runs its callback on the main
 // thread and costs nothing once removed. momentumLoop is not used: its fixed
 // 16 ms ticker beats against a 120 Hz display, and pointer motion cancels it,
 // which would cut a notch short.
 func (t *Term) wheelScroll(w *gui.Window, deltaPx float32) {
-	if t.cfg.NoSmoothScroll || w == nil {
+	if t.cfg.NoSmoothScroll || t.copy.active || w == nil {
 		t.scrollViewBy(w, deltaPx)
 		func() {
 			t.grid.Mu.Lock()
@@ -1387,6 +1389,7 @@ func (t *Term) wheelScroll(w *gui.Window, deltaPx float32) {
 		defer g.Mu.Unlock()
 		idle = g.ViewGlidePx == 0
 		g.ViewGlidePx += deltaPx
+		g.clampGlide(t.cellH)
 		// A running glide already has a tick on the way.
 		if !idle {
 			return

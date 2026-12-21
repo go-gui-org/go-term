@@ -438,11 +438,8 @@ func (g *grid) stepGlide(dt, cellH float32) bool {
 		g.ViewGlidePx = 0
 		return false
 	}
-	// Distance past either end is dropped now. Kept, it would have to be
-	// used up first by a notch in the opposite direction.
-	pos := float64(g.ViewOffset)*ch + float64(g.ViewSubPx)
-	maxPx := float64(g.Scrollback.Len()) * ch
-	glide = max(-pos, min(glide, maxPx-pos))
+	g.clampGlide(cellH)
+	glide = float64(g.ViewGlidePx)
 	if math.Abs(glide) < viewSnapPx {
 		g.ViewGlidePx = 0
 		g.snapViewRow(cellH)
@@ -464,6 +461,16 @@ func (g *grid) stepGlide(dt, cellH float32) bool {
 		return false
 	}
 	return true
+}
+
+// clampGlide drops the part of ViewGlidePx that reaches past either end of
+// history. Kept, it would have to be used up first by a notch in the opposite
+// direction. Call it after each change to the distance. Caller holds Mu.
+func (g *grid) clampGlide(cellH float32) {
+	ch := float64(cellH)
+	pos := float64(g.ViewOffset)*ch + float64(g.ViewSubPx)
+	maxPx := float64(g.Scrollback.Len()) * ch
+	g.ViewGlidePx = float32(max(-pos, min(float64(g.ViewGlidePx), maxPx-pos)))
 }
 
 // snapViewRow moves the viewport onto a row boundary when it is within
