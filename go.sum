@@ -12,8 +12,8 @@ github.com/ebitengine/purego v0.11.3 h1:OB+JLpdm7ioymhyA+6s5kbb/uOuYycAgL8NNTFc5
 github.com/ebitengine/purego v0.11.3/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
 github.com/go-gui-org/go-glyph v1.31.0 h1:tSJe/o7/5MMgwneIw6igg6nQ26UrdoqFviL3zsaiXT4=
 github.com/go-gui-org/go-glyph v1.31.0/go.mod h1:aGDm1JjUNJ75HYaDDvUi0NZpUebaVUKHa7QCaCFQMek=
-github.com/go-gui-org/go-gui v0.101.0 h1:qDNqfzcBz+QEeup8CpZ7aU130z0KPunnPcrRFOYsLh8=
-github.com/go-gui-org/go-gui v0.101.0/go.mod h1:/ls6Kh+A/y01j+CPocKtzFzYYOugZ85YMicCyZCZYNM=
+github.com/go-gui-org/go-gui v0.102.0 h1:vR015mI7eqMNs0/OdMGyXp9YmwCtPBX22555rWgcj7I=
+github.com/go-gui-org/go-gui v0.102.0/go.mod h1:yQ8Rmdpx03DQpvc2vWf3bi+EK5iOez+pW86h+WpVfcM=
 github.com/go-pdf/fpdf v0.9.0 h1:PPvSaUuo1iMi9KkaAn90NuKi+P4gwMedWPHhj8YlJQw=
 github.com/go-pdf/fpdf v0.9.0/go.mod h1:oO8N111TkmKb9D7VvWGLvLJlaZUQVPM+6V42pp3iV4Y=
 github.com/go-text/typesetting v0.3.5 h1:XZPUooClHY0Vf/rFyUyuPRNEkawARaFzLMQcXLSEyPk=
