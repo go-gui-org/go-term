@@ -10,8 +10,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 - Smooth mouse-wheel scrolling. A notch still moves three rows, but the view
   eases there in about 200 ms. It is on by default. `smooth-scroll = off`
-  (`Cfg.NoSmoothScroll`, `SetSmoothScroll`) restores the jump. Copy mode
-  always jumps.
+  (`Cfg.NoSmoothScroll`, `SetSmoothScroll`) restores the jump. Copy mode always
+  jumps.
 - Insert column and delete column (DECIC `CSI Pn ' }`, DECDC `CSI Pn ' ~`). They
   shift the columns from the cursor to the right margin on each row of the
   scroll region. (#354)
@@ -31,6 +31,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Bumped go-gui v0.101.0 → v0.102.0 (go-glyph stays at v1.31.0).
 - **Drawing and parsing allocate and cost less.** A right-to-left row is
   reordered only when its text changes, text runs share memory blocks, and plain
   text skips the wide-character cleanup. On a 60x200 screen, a static frame
