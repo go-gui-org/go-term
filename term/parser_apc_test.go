@@ -156,6 +156,8 @@ func TestParser_APC_KittyFeatureQuery(t *testing.T) {
 		{"unsupported medium", "a=q,e=T,i=8,t=s;", "i=8,e=T;OK"},
 		{"unsupported values", "a=q,e=T,i=9,f=16,o=x;", "i=9,e=T;OK"},
 		{"size past the grid limit", "a=q,e=T,i=11,c=1025,r=1025;", "i=11,e=T;OK"},
+		{"raw size past the decode limit", "a=q,e=T,i=12,s=4097,v=4097;", "i=12,e=T;OK"},
+		{"raw size at the decode limit", "a=q,e=T,i=13,s=4096,v=4096;", "i=13,e=T,s=4096,v=4096;OK"},
 		{"other query type", "a=q,e=Z,i=10,U=1;", "i=10;OK"},
 	}
 	for _, tc := range cases {

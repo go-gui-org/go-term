@@ -218,7 +218,9 @@ frees the data and takes the virtual placement with it.
 so `preparePlaceholders` runs before the background pass and `fillRun` fills
 around the area each image covers. `drawPlaceholders` then paints the images,
 with the cell background as `bgColor` for transparent pixels. A change of
-background starts a new rectangle. Both get their geometry from
+background starts a new rectangle, up to half of `maxPlaceholderRects`. The scan
+includes the partial row of smooth scrolling. An image that fails to load leaves
+its area in the default background. Both get their geometry from
 `placeholderGeometry`. The scan reads the visible cells, coalesces contiguous
 tiles into rectangles (a full block collapses to one), extrapolates the
 placement origin backwards from a rectangle's first tile, and maps the whole

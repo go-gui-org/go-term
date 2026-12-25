@@ -564,7 +564,7 @@ func (t *Term) fillAround(
 ) {
 	for i := range rects {
 		p := &rects[i]
-		if p.sr0 > max(row, 0) {
+		if p.sr0 > row {
 			break
 		}
 		if p.hx1 <= p.hx0 || p.hy1 <= p.hy0 ||

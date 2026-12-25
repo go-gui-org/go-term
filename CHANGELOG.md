@@ -49,7 +49,7 @@ adheres to [Semantic Versioning](https://semver.org/).
   showed blank areas. Transparent pixels show the cell background.
 - The Kitty feature query (`a=q,e=T`) gets a reply that lists the supported
   keys. diurnal now selects the Kitty protocol automatically.
-- The terminal keeps 256 Kitty virtual placements instead of 64. Older pictures
+- The terminal keeps 192 Kitty virtual placements instead of 64. Older pictures
   no longer go blank in a long session.
 - Sixel images no longer vanish when the client repaints the row or column next
   to them, such as a selection border in `diurnal`. The cell size is fractional

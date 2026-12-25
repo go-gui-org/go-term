@@ -899,8 +899,13 @@ func (p *parser) kittyReplyFeatures(params kgpParams) {
 	if params.zlib {
 		keys = append(keys, ",o=z"...)
 	}
-	add("s", params.widthPx)
-	add("v", params.heightPx)
+	// The decoder refuses a raw image past these limits.
+	if params.widthPx <= maxSixelWidth {
+		add("s", params.widthPx)
+	}
+	if params.heightPx <= maxSixelHeight {
+		add("v", params.heightPx)
+	}
 	if !params.colsOver {
 		add("c", params.cols)
 	}

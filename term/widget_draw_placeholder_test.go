@@ -369,8 +369,12 @@ func TestDrawPlaceholders_PartialRowBackgroundDoesNotCoverImage(t *testing.T) {
 		}
 	}
 	// Tile row 0 moves to scrollback, where the partial row reads it.
+	g.ScrollbackCap = 10
 	g.ScrollUp(1)
 	g.ViewSubPx = 5
+	if g.partialTopRow() == nil {
+		t.Fatal("no partial row")
+	}
 
 	tm.onDraw(dc)
 
@@ -424,5 +428,65 @@ func TestDrawPlaceholders_MixedBackgroundsKeepTheirColor(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The partial row above the viewport keeps its own background: it is scanned
+// like any other row, not covered by the row below it.
+func TestDrawPlaceholders_PartialRowKeepsItsBackground(t *testing.T) {
+	tm, dc := drawPlaceholderTerm(t, 6, 10, virtualImage{
+		Src: "img.png", WidthPx: 20, HeightPx: 40, Cols: 2, Rows: 2,
+	})
+	g := tm.grid
+	fillPlaceholderBlock(g, 0, 0, 2, 2, 1)
+	for c := range 2 {
+		g.Cells[c].BG = rgbColor(200, 0, 0)
+	}
+	g.ScrollbackCap = 10
+	g.ScrollUp(1)
+	g.ViewSubPx = 5
+	if g.partialTopRow() == nil {
+		t.Fatal("no partial row")
+	}
+
+	tm.onDraw(dc)
+
+	imgs := dc.Images()
+	if len(imgs) != 2 {
+		t.Fatalf("got %d image draws; want 2: %+v", len(imgs), imgs)
+	}
+	if imgs[0].BgColor != gui.RGB(200, 0, 0) || imgs[1].BgColor.IsSet() {
+		t.Errorf("BgColor = %v, %v; want red, unset", imgs[0].BgColor, imgs[1].BgColor)
+	}
+	// 5 px of the partial row is on the canvas.
+	if imgs[0].ClipY+imgs[0].ClipH != 5 {
+		t.Errorf("partial clip ends at %v; want 5", imgs[0].ClipY+imgs[0].ClipH)
+	}
+}
+
+// A color change per cell must not use up the rectangle limit and drop tiles.
+func TestDrawPlaceholders_ManyBackgroundsKeepEveryTile(t *testing.T) {
+	const rows, cols = 60, 100
+	tm, dc := drawPlaceholderTerm(t, rows, cols, virtualImage{
+		Src: "img.png", WidthPx: cols * 10, HeightPx: rows * 20, Cols: cols, Rows: rows,
+	})
+	g := tm.grid
+	fillPlaceholderBlock(g, 0, 0, rows, cols, 1)
+	for r := range rows {
+		for c := range cols {
+			if (r+c)%2 == 0 {
+				g.Cells[r*g.Cols+c].BG = rgbColor(200, 0, 0)
+			}
+		}
+	}
+
+	tm.onDraw(dc)
+
+	var area float32
+	for _, im := range dc.Images() {
+		area += im.ClipW * im.ClipH
+	}
+	if want := dc.Width * dc.Height; area != want {
+		t.Errorf("image draws cover %v px²; want %v", area, want)
 	}
 }

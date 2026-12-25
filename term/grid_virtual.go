@@ -22,10 +22,12 @@ import "math"
 //     exist to keep a placement's origin row glued to the text near it — a
 //     virtual placement has no origin. Its cells reflow as text already.
 
-// maxVirtualImages caps the virtual-placement store. Mirrors
-// maxKittyStoreEntries: an unbounded map here is a memory DoS via a stream of
-// a=p,U=1 escapes with distinct i= values.
-const maxVirtualImages = 256
+// maxVirtualImages caps the virtual-placement store: an unbounded map here is a
+// memory DoS via a stream of a=p,U=1 escapes with distinct i= values. It is
+// lower than maxKittyStoreEntries on purpose. The image store prefers to evict
+// an image that nothing uses, and a placement counts as a use, so a full set of
+// placements must leave the store some images that it can give up.
+const maxVirtualImages = 192
 
 // virtualImage is one virtual placement, keyed by KGP image id.
 type virtualImage struct {

@@ -114,7 +114,8 @@ func (t *Term) drawPlaceholders(ds *drawState) {
 
 // collectPlaceholderRects decodes every placeholder cell in the paintable
 // viewport and coalesces them into rectangles, first across a row and then
-// down. The returned slice aliases the per-Term scratch buffer.
+// down. The partial row that smooth scrolling shows above the viewport is row
+// -1 of the scan. The returned slice aliases the per-Term scratch buffer.
 func (t *Term) collectPlaceholderRects(ds *drawState) []placeholderRect {
 	g := ds.g
 	rects := t.draw.phRects[:0]
@@ -141,12 +142,32 @@ func (t *Term) collectPlaceholderRects(ds *drawState) []placeholderRect {
 	// already collected still draw.
 	var capped bool
 
-	for r := ds.renderTop; r < ds.renderRows && !capped; r++ {
+	first := ds.renderTop
+	if ds.partialRow != nil {
+		first = -1
+	}
+
+	for r := first; r < ds.renderRows && !capped; r++ {
 		rowStart := len(rects)
 		var prev placeholderCell
-		painted := ds.visualRow(r) // the cells whose backgrounds are filled
+		var painted []cell // the cells whose backgrounds are filled
+		if r < 0 {
+			painted = ds.partialRow
+		} else {
+			painted = ds.visualRow(r)
+		}
+		// A change of background starts a new rectangle only while there is
+		// room for it. Past half the limit, tiles coalesce whatever their
+		// color: a wrong color behind transparent pixels is better than
+		// missing tiles.
+		splitBg := len(rects) < maxPlaceholderRects/2
 		for c := range ds.cols {
-			cell := ds.rawCell(r, c)
+			var cell cell
+			if r < 0 {
+				cell = ds.partialRow[c]
+			} else {
+				cell = ds.rawCell(r, c)
+			}
 			if !isPlaceholderCell(cell) {
 				prev = placeholderCell{}
 				continue
@@ -183,7 +204,7 @@ func (t *Term) collectPlaceholderRects(ds *drawState) []placeholderRect {
 			if n := len(rects); n > rowStart {
 				last := &rects[n-1]
 				if last.imageID == pc.imageID && last.placementID == pc.placementID &&
-					last.bg == bg && last.sc1+1 == c && last.dr0 == pc.row &&
+					(!splitBg || last.bg == bg) && last.sc1+1 == c && last.dr0 == pc.row &&
 					last.dc0+(last.sc1-last.sc0)+1 == pc.col {
 					last.sc1 = c
 					continue
@@ -205,7 +226,8 @@ func (t *Term) collectPlaceholderRects(ds *drawState) []placeholderRect {
 		// ascending column order, so a linear walk finds every pair.
 		mergedMin := rowStart
 		if mergeTo > mergeFrom {
-			rects, mergedMin = mergePlaceholderRows(rects, mergeFrom, mergeTo, rowStart, r)
+			rects, mergedMin = mergePlaceholderRows(
+				rects, mergeFrom, mergeTo, rowStart, r, splitBg)
 		}
 		mergeFrom, mergeTo = min(mergedMin, rowStart), len(rects)
 	}
@@ -224,6 +246,7 @@ func (t *Term) collectPlaceholderRects(ds *drawState) []placeholderRect {
 // rectangle whose bottom edge is the row immediately above.
 func mergePlaceholderRows(
 	rects []placeholderRect, prevStart, prevEnd, curStart, row int,
+	splitBg bool,
 ) ([]placeholderRect, int) {
 	keep := curStart
 	mergedMin := curStart
@@ -240,7 +263,7 @@ func mergePlaceholderRows(
 			above := &rects[p]
 			if above.sr1+1 == row && above.sc0 == cur.sc0 && above.sc1 == cur.sc1 &&
 				above.imageID == cur.imageID && above.placementID == cur.placementID &&
-				above.bg == cur.bg &&
+				(!splitBg || above.bg == cur.bg) &&
 				above.dc0 == cur.dc0 && above.dr0+(above.sr1-above.sr0)+1 == cur.dr0 {
 				above.sr1 = row
 				merged = true
@@ -303,12 +326,6 @@ func (t *Term) placeholderGeometry(
 		wx1: t.colX(rect.sc1 + 1),
 		wy1: t.rowY(rect.sr1+1, yOff),
 	}
-	// Smooth scrolling shows part of one more row above row 0. The scan does not
-	// visit it, so extend the window when the image continues into it.
-	if ds.partialRow != nil && rect.sr0 == 0 && rect.dr0 > 0 &&
-		isPlaceholderCell(ds.partialRow[rect.sc0]) {
-		p.wy0 = t.rowY(-1, yOff)
-	}
 	return p, true
 }
 
@@ -326,7 +343,11 @@ func (t *Term) blitPlaceholderRect(ds *drawState, rect *placeholderRect) {
 
 	// The paintable viewport. Anything the image spills outside this is
 	// clipped by the canvas anyway, so it must not count as a reason to clip.
-	vx0, vy0 := float32(0), t.rowY(ds.renderTop, ds.renderYOff)
+	top := ds.renderTop
+	if ds.partialRow != nil {
+		top = -1
+	}
+	vx0, vy0 := float32(0), t.rowY(top, ds.renderYOff)
 	vx1 := t.colX(ds.cols)
 	vy1 := t.rowY(ds.renderRows, ds.renderYOff)
 
