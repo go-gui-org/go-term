@@ -236,8 +236,9 @@ the cells it occupies; `grid.occludeGraphics`, called from `putCell`,
 `eraseSpan` (so EL, ED and ECH alike) and every flat fill that bypasses
 `eraseSpan` — ED 2/3, `ClearAll` (DECCOLM) and `ScreenAlignment` (DECALN) — is
 what makes that work. The footprint that occlusion tests comes from
-`grid.cellsForPixels`, which allows for the whole-pixel rounding in the size
-reports, so an image never gets a row or column that the client did not mean.
+`grid.cellsForPixels`, which allows for the whole-pixel rounding in the area
+size reports (`areaPx`). Sixel uses `grid.cellsForSixel`, which also reads an
+exact multiple of the rounded-up `CSI 16 t` cell size as that many cells.
 
 The two layers share one `grid.Graphics` list, so each removal path filters on
 `graphic.kgp` and the split is symmetric: `occludeGraphics` skips KGP entries,

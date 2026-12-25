@@ -505,8 +505,8 @@ func (t *Term) prepareResize(ds *drawState) {
 	//
 	// The pixel size rides along. It is the same rounded device-pixel text
 	// area CSI 14 t reports, so the two ways a child can ask agree.
-	xpx := int(float32(ds.cols)*t.grid.CellPxW + 0.5)
-	ypx := int(float32(ds.rows)*t.grid.CellPxH + 0.5)
+	xpx := areaPx(ds.cols, t.grid.CellPxW)
+	ypx := areaPx(ds.rows, t.grid.CellPxH)
 	if ds.rows != t.resize.ptyLastRows || ds.cols != t.resize.ptyLastCols ||
 		xpx != t.resize.ptyLastXpx || ypx != t.resize.ptyLastYpx {
 		t.resize.ptyLastRows, t.resize.ptyLastCols = ds.rows, ds.cols

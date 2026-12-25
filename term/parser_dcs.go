@@ -595,7 +595,7 @@ func (p *parser) handleSixel(data []byte) {
 	if path == "" {
 		return
 	}
-	_, rows := p.g.AddGraphic(path, b.Dx(), b.Dy())
+	_, rows := p.g.addSixel(path, b.Dx(), b.Dy())
 	// An opaque image hides the older images under it; drop them so a sixel video
 	// does not stack one image per frame (dropImagesUnderOpaque). The scan is one
 	// pass over the pixels, small next to the decode and the PNG encode.
