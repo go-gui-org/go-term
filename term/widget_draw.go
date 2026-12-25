@@ -372,6 +372,7 @@ func (t *Term) onDraw(dc *gui.DrawContext) {
 	t.prepareIMEShift(&ds)
 	t.prepareHoverURL(&ds)
 	t.preparePartialRow(&ds)
+	t.preparePlaceholders(&ds) // drawBgPass fills around these images
 	t.drawBgPass(&ds)
 	t.drawFgPass(&ds)
 	t.drawGraphics(ds.dc, ds.g, ds.renderTop, ds.renderRows, ds.renderYOff)

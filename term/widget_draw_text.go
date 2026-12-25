@@ -287,8 +287,9 @@ func textBlinkOff(now time.Time) bool {
 // placeholder is a graphics instruction wearing text's clothes — the cell says
 // "show tile (row, col) of image N here" and drawPlaceholders paints it, so
 // rendering the character itself would put a private-use tofu box under every
-// image. The background still paints, which is what the protocol wants: it
-// shows through a transparent image.
+// image. Images are painted under the cell fills, so the background pass leaves
+// the image area out and the image draw carries the cell background instead —
+// see blitPlaceholderRect.
 func maskGlyph(c cell, blinkOff bool) cell {
 	if c.Attrs&attrConceal != 0 || (blinkOff && c.Attrs&attrBlink != 0) ||
 		c.Ch == kgpPlaceholderRune {
@@ -546,6 +547,48 @@ func (t *Term) fillRun(dc *gui.DrawContext, row, c0, c1 int, color gui.Color, yO
 	if lastRow {
 		h = bleedSnapped(y, h,
 			float32(row)*t.cellH+yOff, t.cellH, dc.Height, t.cellH)
+	}
+	t.fillAround(dc, x, y, w, h, color, row, t.draw.phRects)
+}
+
+// fillAround fills the rectangle (x, y, w, h), except the areas that placeholder
+// images cover. Images are the canvas back layer, so a fill over one hides it.
+// The first image that overlaps cuts the rectangle into at most four pieces,
+// and each piece is tested against the images that follow. It does not allocate.
+//
+// row is the viewport row of the fill. rects are in ascending sr0 order, so the
+// search stops at the first image that starts below that row.
+func (t *Term) fillAround(
+	dc *gui.DrawContext, x, y, w, h float32, color gui.Color,
+	row int, rects []placeholderRect,
+) {
+	for i := range rects {
+		p := &rects[i]
+		if p.sr0 > row {
+			break
+		}
+		if p.hx1 <= p.hx0 || p.hy1 <= p.hy0 ||
+			p.hx0 >= x+w || p.hx1 <= x || p.hy0 >= y+h || p.hy1 <= y {
+			continue
+		}
+		rest := rects[i+1:]
+		// Above and below take the full width; left and right take only the
+		// height that the image shares with the fill.
+		if p.hy0 > y {
+			t.fillAround(dc, x, y, w, p.hy0-y, color, row, rest)
+		}
+		if p.hy1 < y+h {
+			t.fillAround(dc, x, p.hy1, w, y+h-p.hy1, color, row, rest)
+		}
+		y0 := max(y, p.hy0)
+		h0 := min(y+h, p.hy1) - y0
+		if p.hx0 > x {
+			t.fillAround(dc, x, y0, p.hx0-x, h0, color, row, rest)
+		}
+		if p.hx1 < x+w {
+			t.fillAround(dc, p.hx1, y0, x+w-p.hx1, h0, color, row, rest)
+		}
+		return
 	}
 	dc.FilledRect(x, y, w, h, color)
 }

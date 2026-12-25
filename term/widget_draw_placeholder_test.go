@@ -271,3 +271,222 @@ func TestSelectedText_PlaceholderOnlyRowIsBlank(t *testing.T) {
 		t.Fatalf("SelectedText = %q; want empty", got)
 	}
 }
+
+// fillOverlaps returns the area that fills of color c cover inside the rectangle
+// (x0,y0)..(x1,y1). Image draws are the canvas back layer, so any covered area
+// is hidden picture.
+func fillOverlaps(dc *gui.DrawContext, c gui.Color, x0, y0, x1, y1 float32) float32 {
+	var area float32
+	for _, b := range dc.Batches() {
+		if b.Color != c {
+			continue
+		}
+		// FilledRect emits two triangles: vertex 0 is the top-left corner and
+		// vertex 2 is the bottom-right one.
+		for i := 0; i+11 < len(b.Triangles); i += 12 {
+			q := b.Triangles[i : i+12]
+			w := min(x1, q[4]) - max(x0, q[0])
+			h := min(y1, q[5]) - max(y0, q[1])
+			if w > 0 && h > 0 {
+				area += w * h
+			}
+		}
+	}
+	return area
+}
+
+// Applications such as diurnal set a background color on every cell. The image
+// is painted under the cell fills, so those fills must go around it.
+func TestDrawPlaceholders_CellBackgroundDoesNotCoverImage(t *testing.T) {
+	// 4x2 cells is 40x40 px. A 40x20 image fits to 40x20 and leaves the bottom
+	// 20 px of the placement empty.
+	tm, dc := drawPlaceholderTerm(t, 6, 10, virtualImage{
+		Src: "img.png", WidthPx: 40, HeightPx: 20, Cols: 4, Rows: 2,
+	})
+	g := tm.grid
+	bg := gui.RGB(16, 20, 29)
+	for i := range 6 * 10 {
+		g.Cells[i] = cell{Ch: ' ', FG: defaultColor, BG: rgbColor(16, 20, 29), Width: 1}
+	}
+	fillPlaceholderBlock(g, 1, 2, 2, 4, 1)
+	for r := 1; r <= 2; r++ {
+		for c := 2; c < 6; c++ {
+			g.Cells[r*g.Cols+c].BG = rgbColor(16, 20, 29)
+		}
+	}
+
+	tm.onDraw(dc)
+
+	imgs := dc.Images()
+	if len(imgs) != 1 {
+		t.Fatalf("got %d image draws; want 1", len(imgs))
+	}
+	if got := fillOverlaps(dc, bg, 20, 20, 60, 40); got != 0 {
+		t.Errorf("%v px² of fill over the image; want 0", got)
+	}
+	// Everything else still has its background: the strip under the image and
+	// the whole canvas outside it.
+	if got := fillOverlaps(dc, bg, 20, 40, 60, 60); got != 40*20 {
+		t.Errorf("strip under the image filled %v px²; want 800", got)
+	}
+	want := dc.Width*dc.Height - 40*20
+	if got := fillOverlaps(dc, bg, 0, 0, dc.Width, dc.Height); got != want {
+		t.Errorf("filled %v px²; want %v", got, want)
+	}
+	if imgs[0].BgColor != bg {
+		t.Errorf("image BgColor = %v; want the cell background", imgs[0].BgColor)
+	}
+}
+
+// Cells with the default background leave the image's BgColor unset, so the
+// canvas fill is not painted a second time.
+func TestDrawPlaceholders_DefaultBackgroundNoImageBg(t *testing.T) {
+	tm, dc := drawPlaceholderTerm(t, 6, 10, virtualImage{
+		Src: "img.png", WidthPx: 40, HeightPx: 40, Cols: 4, Rows: 2,
+	})
+	fillPlaceholderBlock(tm.grid, 1, 2, 2, 4, 1)
+
+	tm.onDraw(dc)
+
+	imgs := dc.Images()
+	if len(imgs) != 1 || imgs[0].BgColor.IsSet() {
+		t.Fatalf("want one image draw with no BgColor: %+v", imgs)
+	}
+}
+
+// With smooth scrolling the image reaches into the partial row above the
+// viewport. That row's background must go around it too.
+func TestDrawPlaceholders_PartialRowBackgroundDoesNotCoverImage(t *testing.T) {
+	tm, dc := drawPlaceholderTerm(t, 6, 10, virtualImage{
+		Src: "img.png", WidthPx: 20, HeightPx: 40, Cols: 2, Rows: 2,
+	})
+	g := tm.grid
+	bg := gui.RGB(16, 20, 29)
+	fillPlaceholderBlock(g, 0, 0, 2, 2, 1)
+	for r := range 2 {
+		for c := range 2 {
+			g.Cells[r*g.Cols+c].BG = rgbColor(16, 20, 29)
+		}
+	}
+	// Tile row 0 moves to scrollback, where the partial row reads it.
+	g.ScrollbackCap = 10
+	g.ScrollUp(1)
+	g.ViewSubPx = 5
+	if g.partialTopRow() == nil {
+		t.Fatal("no partial row")
+	}
+
+	tm.onDraw(dc)
+
+	if len(dc.Images()) != 1 {
+		t.Fatalf("got %d image draws; want 1", len(dc.Images()))
+	}
+	// The image spans y = -15..25, of which 0..25 is on the canvas.
+	if got := fillOverlaps(dc, bg, 0, 0, 20, 25); got != 0 {
+		t.Errorf("%v px² of fill over the image; want 0", got)
+	}
+}
+
+// Tiles of one image on different backgrounds are separate draws, so that
+// transparent pixels show the background of their own cell.
+func TestDrawPlaceholders_MixedBackgroundsKeepTheirColor(t *testing.T) {
+	red, blue := gui.RGB(200, 0, 0), gui.RGB(0, 0, 200)
+	cases := []struct {
+		name  string
+		isRed func(r, c int) bool
+	}{
+		{"side by side", func(_, c int) bool { return c == 0 }},
+		{"one above the other", func(r, _ int) bool { return r == 0 }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tm, dc := drawPlaceholderTerm(t, 6, 10, virtualImage{
+				Src: "img.png", WidthPx: 20, HeightPx: 40, Cols: 2, Rows: 2,
+			})
+			g := tm.grid
+			fillPlaceholderBlock(g, 0, 0, 2, 2, 1)
+			for r := range 2 {
+				for c := range 2 {
+					bg := rgbColor(0, 0, 200)
+					if tc.isRed(r, c) {
+						bg = rgbColor(200, 0, 0)
+					}
+					g.Cells[r*g.Cols+c].BG = bg
+				}
+			}
+
+			tm.onDraw(dc)
+
+			imgs := dc.Images()
+			if len(imgs) != 2 {
+				t.Fatalf("got %d image draws; want 2: %+v", len(imgs), imgs)
+			}
+			for i, want := range []gui.Color{red, blue} {
+				if imgs[i].BgColor != want || !imgs[i].Clipped {
+					t.Errorf("draw %d: BgColor %v clipped %v; want %v clipped",
+						i, imgs[i].BgColor, imgs[i].Clipped, want)
+				}
+			}
+		})
+	}
+}
+
+// The partial row above the viewport keeps its own background: it is scanned
+// like any other row, not covered by the row below it.
+func TestDrawPlaceholders_PartialRowKeepsItsBackground(t *testing.T) {
+	tm, dc := drawPlaceholderTerm(t, 6, 10, virtualImage{
+		Src: "img.png", WidthPx: 20, HeightPx: 40, Cols: 2, Rows: 2,
+	})
+	g := tm.grid
+	fillPlaceholderBlock(g, 0, 0, 2, 2, 1)
+	for c := range 2 {
+		g.Cells[c].BG = rgbColor(200, 0, 0)
+	}
+	g.ScrollbackCap = 10
+	g.ScrollUp(1)
+	g.ViewSubPx = 5
+	if g.partialTopRow() == nil {
+		t.Fatal("no partial row")
+	}
+
+	tm.onDraw(dc)
+
+	imgs := dc.Images()
+	if len(imgs) != 2 {
+		t.Fatalf("got %d image draws; want 2: %+v", len(imgs), imgs)
+	}
+	if imgs[0].BgColor != gui.RGB(200, 0, 0) || imgs[1].BgColor.IsSet() {
+		t.Errorf("BgColor = %v, %v; want red, unset", imgs[0].BgColor, imgs[1].BgColor)
+	}
+	// 5 px of the partial row is on the canvas.
+	if imgs[0].ClipY+imgs[0].ClipH != 5 {
+		t.Errorf("partial clip ends at %v; want 5", imgs[0].ClipY+imgs[0].ClipH)
+	}
+}
+
+// A color change per cell must not use up the rectangle limit and drop tiles.
+func TestDrawPlaceholders_ManyBackgroundsKeepEveryTile(t *testing.T) {
+	const rows, cols = 60, 100
+	tm, dc := drawPlaceholderTerm(t, rows, cols, virtualImage{
+		Src: "img.png", WidthPx: cols * 10, HeightPx: rows * 20, Cols: cols, Rows: rows,
+	})
+	g := tm.grid
+	fillPlaceholderBlock(g, 0, 0, rows, cols, 1)
+	for r := range rows {
+		for c := range cols {
+			if (r+c)%2 == 0 {
+				g.Cells[r*g.Cols+c].BG = rgbColor(200, 0, 0)
+			}
+		}
+	}
+
+	tm.onDraw(dc)
+
+	var area float32
+	for _, im := range dc.Images() {
+		area += im.ClipW * im.ClipH
+	}
+	if want := dc.Width * dc.Height; area != want {
+		t.Errorf("image draws cover %v px²; want %v", area, want)
+	}
+}

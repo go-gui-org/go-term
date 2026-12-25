@@ -182,3 +182,12 @@ func TestKGPCellRect(t *testing.T) {
 		}
 	}
 }
+
+// The image store prefers to evict an image that nothing uses. A placement cap
+// as large as the store would leave none, and a visible image could go.
+func TestVirtualImageCap_LeavesStoreHeadroom(t *testing.T) {
+	if maxVirtualImages >= maxKittyStoreEntries {
+		t.Errorf("maxVirtualImages = %d; want less than the store's %d",
+			maxVirtualImages, maxKittyStoreEntries)
+	}
+}

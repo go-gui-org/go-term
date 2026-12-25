@@ -75,6 +75,13 @@ type kgpParams struct {
 	// image on screen. Nothing is drawn until the client writes U+10EEEE
 	// placeholder cells naming the image — see grid_virtual.go.
 	virtual bool
+	// featureQuery is e=T on an a=q command: the client asks which of the keys
+	// it sent are supported, not only whether the protocol is.
+	featureQuery bool
+	// colsOver/rowsOver mean that c= or r= was above MaxGridDim and was
+	// clamped. A feature reply leaves such a key out: it must not report a
+	// value that the client did not send.
+	colsOver, rowsOver bool
 }
 
 // parseIntKV parses a KGP integer key=value, logging on error.
@@ -108,6 +115,10 @@ func (p *parser) handleKittyGraphics(payload []byte) {
 
 	switch params.action {
 	case 'q':
+		if params.featureQuery {
+			p.kittyReplyFeatures(params)
+			return
+		}
 		p.kittyReply(params.imageID, params.quiet, true)
 	case 't', 'T':
 		// File ('f'), temp-file ('t'), and shared-memory ('s') media all
@@ -217,10 +228,12 @@ func splitKGPPayload(payload []byte) (kgpParams, []byte) {
 			// into a float too large to convert back to int.
 			if n, ok := parseIntKV(val, 'c'); ok && n >= 0 {
 				params.cols = min(n, MaxGridDim)
+				params.colsOver = n > MaxGridDim
 			}
 		case 'r':
 			if n, ok := parseIntKV(val, 'r'); ok && n >= 0 {
 				params.rows = min(n, MaxGridDim)
+				params.rowsOver = n > MaxGridDim
 			}
 		case 'p':
 			if n, ok := parseUint32KV(val, 'p'); ok {
@@ -236,6 +249,10 @@ func splitKGPPayload(payload []byte) (kgpParams, []byte) {
 			}
 		case 'd':
 			params.deleteOp = val
+		case 'e':
+			// T is the only query type handled. Others keep the plain OK, which
+			// the spec reads as "not supported".
+			params.featureQuery = val == "T"
 		}
 	}
 	return params, b64Section
@@ -859,6 +876,54 @@ func (p *parser) kittyReply(id uint32, quiet int, ok bool) {
 // for one: an anonymous "ESC _ G i=0;OK ESC \" goes to whatever is reading the
 // pty — usually the shell, which echoes it into the command line.
 func (p *parser) kittyReplyMsg(id uint32, quiet int, msg string) {
+	p.kittyReplyKeys(id, quiet, "", msg)
+}
+
+// kittyReplyFeatures answers an a=q,e=T query. The reply repeats e=T and each
+// supported key from the query whose value is not the default. A client reads a
+// missing key as "not supported". The media t=f and t=s are never reported,
+// because this terminal does not implement them.
+func (p *parser) kittyReplyFeatures(params kgpParams) {
+	keys := []byte(",e=T")
+	add := func(key string, n int) {
+		if n > 0 {
+			keys = append(append(keys, ','), key...)
+			keys = append(keys, '=')
+			keys = strconv.AppendInt(keys, int64(n), 10)
+		}
+	}
+	// f=32 is the default, so only the other two formats are worth naming.
+	if params.format == 24 || params.format == 100 {
+		add("f", params.format)
+	}
+	if params.zlib {
+		keys = append(keys, ",o=z"...)
+	}
+	// The decoder refuses a raw image past these limits.
+	if params.widthPx <= maxSixelWidth {
+		add("s", params.widthPx)
+	}
+	if params.heightPx <= maxSixelHeight {
+		add("v", params.heightPx)
+	}
+	if !params.colsOver {
+		add("c", params.cols)
+	}
+	if !params.rowsOver {
+		add("r", params.rows)
+	}
+	if params.noCursor {
+		add("C", 1)
+	}
+	if params.virtual {
+		add("U", 1)
+	}
+	p.kittyReplyKeys(params.imageID, params.quiet, string(keys), "OK")
+}
+
+// kittyReplyKeys is kittyReplyMsg with extra control keys after the id. keys is
+// empty or starts with a comma.
+func (p *parser) kittyReplyKeys(id uint32, quiet int, keys, msg string) {
 	if p.onReply == nil || id == 0 {
 		return
 	}
@@ -869,6 +934,7 @@ func (p *parser) kittyReplyMsg(id uint32, quiet int, msg string) {
 	buf = append(buf, '\x1b', '_', 'G')
 	buf = append(buf, 'i', '=')
 	buf = strconv.AppendUint(buf, uint64(id), 10)
+	buf = append(buf, keys...)
 	buf = append(buf, ';')
 	buf = append(buf, msg...)
 	buf = append(buf, '\x1b', '\\')
