@@ -139,6 +139,40 @@ func TestParser_APC_KittyQuietMode(t *testing.T) {
 	}
 }
 
+// A query with e=T asks which keys are supported. The reply repeats e=T and the
+// supported keys. diurnal picks the Kitty protocol only for exactly this answer.
+func TestParser_APC_KittyFeatureQuery(t *testing.T) {
+	cases := []struct{ name, query, want string }{
+		{
+			"diurnal",
+			"a=q,i=31,e=T,U=1", // diurnal sends exactly this
+			"i=31,e=T,U=1;OK",
+		},
+		{
+			"all supported keys",
+			"a=q,e=T,i=7,f=100,o=z,s=2,v=3,c=4,r=5,C=1,U=1;",
+			"i=7,e=T,f=100,o=z,s=2,v=3,c=4,r=5,C=1,U=1;OK",
+		},
+		{"unsupported medium", "a=q,e=T,i=8,t=s;", "i=8,e=T;OK"},
+		{"unsupported values", "a=q,e=T,i=9,f=16,o=x;", "i=9,e=T;OK"},
+		{"size past the grid limit", "a=q,e=T,i=11,c=1025,r=1025;", "i=11,e=T;OK"},
+		{"other query type", "a=q,e=Z,i=10,U=1;", "i=10;OK"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newAPCHelper(t)
+			h.feedAPC(tc.query)
+			if len(h.replies) != 1 {
+				t.Fatalf("got %d replies; want 1", len(h.replies))
+			}
+			want := "\x1b_G" + tc.want + "\x1b\\"
+			if got := string(h.replies[0]); got != want {
+				t.Errorf("reply = %q; want %q", got, want)
+			}
+		})
+	}
+}
+
 // --- Transmit + display (a=T) ---
 
 func TestParser_APC_KittyTransmitAndDisplay(t *testing.T) {

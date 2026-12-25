@@ -25,7 +25,7 @@ import "math"
 // maxVirtualImages caps the virtual-placement store. Mirrors
 // maxKittyStoreEntries: an unbounded map here is a memory DoS via a stream of
 // a=p,U=1 escapes with distinct i= values.
-const maxVirtualImages = 64
+const maxVirtualImages = 256
 
 // virtualImage is one virtual placement, keyed by KGP image id.
 type virtualImage struct {

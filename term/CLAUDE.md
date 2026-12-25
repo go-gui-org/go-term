@@ -188,7 +188,9 @@ Supports a modern xterm/kitty-compatible subset:
   placement's cell footprint; giving only one derives the other from the pixel
   aspect ratio (`kgpCellRect`). `U=1` creates a _virtual_ placement — see below.
   Not implemented: relative placements (`P=`/`Q=`), z-index (`z=`), source
-  rectangles (`x`/`y`/`w`/`h`), pixel offsets (`X=`/`Y=`).
+  rectangles (`x`/`y`/`w`/`h`), pixel offsets (`X=`/`Y=`). A feature query
+  (`a=q,e=T`) gets `e=T` and the supported keys that it sent
+  (`kittyReplyFeatures`). Other `e=` values get a plain `OK`.
 
 Unicode placeholders (`U=1`) are a second, cell-driven image layer and the only
 one that survives a layout-managed host (tmux, vim, yazi). A virtual placement
@@ -212,16 +214,20 @@ are ordinary text and the store holds no placements. `a=d` splits accordingly:
 "placements visible on screen", and a virtual one occupies none), uppercase
 frees the data and takes the virtual placement with it.
 
-`drawPlaceholders` (`widget_draw_graphics.go`) is the render half. It scans
-visible cells, coalesces contiguous tiles into rectangles (a full block
-collapses to one), extrapolates the placement origin backwards from a
-rectangle's first tile, and maps the whole image onto that rectangle. A
-rectangle cut off only by the viewport edge draws unclipped — the canvas clips —
-so the common path stays one `dc.Image`; a cut _inside_ the viewport (another
-pane, a partial block) uses `dc.ImageClipped` so the image cannot spill over
-neighbouring text. `maskGlyph` blanks the placeholder character so no tofu box
-shows through, and `SelectedText` treats those cells as blank so copy never
-yields U+10EEEE.
+`widget_draw_graphics.go` is the render half. Images are the canvas back layer,
+so `preparePlaceholders` runs before the background pass and `fillRun` fills
+around the area each image covers. `drawPlaceholders` then paints the images,
+with the cell background as `bgColor` for transparent pixels. A change of
+background starts a new rectangle. Both get their geometry from
+`placeholderGeometry`. The scan reads the visible cells, coalesces contiguous
+tiles into rectangles (a full block collapses to one), extrapolates the
+placement origin backwards from a rectangle's first tile, and maps the whole
+image onto that rectangle. A rectangle cut off only by the viewport edge draws
+unclipped — the canvas clips — so the common path stays one `dc.Image`; a cut
+_inside_ the viewport (another pane, a partial block) uses `dc.ImageClipped` so
+the image cannot spill over neighbouring text. `maskGlyph` blanks the
+placeholder character so no tofu box shows through, and `SelectedText` treats
+those cells as blank so copy never yields U+10EEEE.
 
 Image lifetime differs by protocol and this distinction is load-bearing. Kitty
 placements are their own layer: text drawn over their cells leaves them alone,

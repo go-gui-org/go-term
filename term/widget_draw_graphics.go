@@ -59,6 +59,35 @@ type placeholderRect struct {
 	sr0, sr1    int
 	sc0, sc1    int
 	dr0, dc0    int
+	// bg is the background of every cell in the rectangle, as the fill pass
+	// sees it. A change of color starts a new rectangle, so each image draw can
+	// show its own color through transparent pixels.
+	bg gui.Color
+	// hx0..hy1 is the canvas area that the image covers: the image rectangle
+	// cut to the placeholder cells. The background pass fills around it. An
+	// empty area (hx1 <= hx0) means nothing is visible.
+	hx0, hy0, hx1, hy1 float32
+}
+
+// preparePlaceholders finds the Kitty virtual placements (U=1) that are on
+// screen and records the area each image covers. It runs before the background
+// pass: images are the canvas back layer, so that pass must fill around them.
+// drawPlaceholders then paints the same rectangles.
+//
+// Called from onDraw while grid.Mu is held.
+func (t *Term) preparePlaceholders(ds *drawState) {
+	t.draw.phRects = t.draw.phRects[:0]
+	if len(ds.g.virtualImages) == 0 || t.cellW <= 0 || t.cellH <= 0 {
+		return
+	}
+	rects := t.collectPlaceholderRects(ds)
+	for i := range rects {
+		r := &rects[i]
+		if p, ok := t.placeholderGeometry(ds, r); ok {
+			r.hx0, r.hy0 = max(p.x, p.wx0), max(p.y, p.wy0)
+			r.hx1, r.hy1 = min(p.x+p.w, p.wx1), min(p.y+p.h, p.wy1)
+		}
+	}
 }
 
 // drawPlaceholders paints Kitty virtual placements (U=1). Unlike an ordinary
@@ -69,21 +98,17 @@ type placeholderRect struct {
 // about graphics (tmux, vim, yazi's own layout) moves the image simply by
 // moving text.
 //
-// So this pass scans the visible cells rather than a list of rectangles: runs
-// of contiguous tiles are coalesced into the largest rectangles they form —
-// the common case, a full block of placeholders, coalesces to exactly one —
-// and each rectangle is drawn by mapping the *whole* image onto the
-// placement's rectangle and letting the clip decide which part shows.
+// So preparePlaceholders scans the visible cells rather than a list of
+// rectangles: runs of contiguous tiles are coalesced into the largest
+// rectangles they form — the common case, a full block of placeholders,
+// coalesces to exactly one — and each rectangle is drawn here by mapping the
+// *whole* image onto the placement's rectangle and letting the clip decide
+// which part shows.
 //
-// Called from onDraw while grid.Mu is held.
+// Called from onDraw while grid.Mu is held, after preparePlaceholders.
 func (t *Term) drawPlaceholders(ds *drawState) {
-	g := ds.g
-	if len(g.virtualImages) == 0 || t.cellW <= 0 || t.cellH <= 0 {
-		return
-	}
-	rects := t.collectPlaceholderRects(ds)
-	for i := range rects {
-		t.blitPlaceholderRect(ds, &rects[i])
+	for i := range t.draw.phRects {
+		t.blitPlaceholderRect(ds, &t.draw.phRects[i])
 	}
 }
 
@@ -119,6 +144,7 @@ func (t *Term) collectPlaceholderRects(ds *drawState) []placeholderRect {
 	for r := ds.renderTop; r < ds.renderRows && !capped; r++ {
 		rowStart := len(rects)
 		var prev placeholderCell
+		painted := ds.visualRow(r) // the cells whose backgrounds are filled
 		for c := range ds.cols {
 			cell := ds.rawCell(r, c)
 			if !isPlaceholderCell(cell) {
@@ -151,12 +177,13 @@ func (t *Term) collectPlaceholderRects(ds *drawState) []placeholderRect {
 			if !memoFound || pc.row >= memoImg.Rows || pc.col >= memoImg.Cols {
 				continue
 			}
+			bg := g.bgOf(painted[c])
 			// Extend the run to the left when this tile continues it in both
 			// coordinate spaces; otherwise start a new one.
 			if n := len(rects); n > rowStart {
 				last := &rects[n-1]
 				if last.imageID == pc.imageID && last.placementID == pc.placementID &&
-					last.sc1+1 == c && last.dr0 == pc.row &&
+					last.bg == bg && last.sc1+1 == c && last.dr0 == pc.row &&
 					last.dc0+(last.sc1-last.sc0)+1 == pc.col {
 					last.sc1 = c
 					continue
@@ -169,7 +196,7 @@ func (t *Term) collectPlaceholderRects(ds *drawState) []placeholderRect {
 			rects = append(rects, placeholderRect{
 				imageID: pc.imageID, placementID: pc.placementID,
 				sr0: r, sr1: r, sc0: c, sc1: c,
-				dr0: pc.row, dc0: pc.col,
+				dr0: pc.row, dc0: pc.col, bg: bg,
 			})
 		}
 
@@ -213,6 +240,7 @@ func mergePlaceholderRows(
 			above := &rects[p]
 			if above.sr1+1 == row && above.sc0 == cur.sc0 && above.sc1 == cur.sc1 &&
 				above.imageID == cur.imageID && above.placementID == cur.placementID &&
+				above.bg == cur.bg &&
 				above.dc0 == cur.dc0 && above.dr0+(above.sr1-above.sr0)+1 == cur.dr0 {
 				above.sr1 = row
 				merged = true
@@ -227,7 +255,15 @@ func mergePlaceholderRows(
 	return rects[:keep], mergedMin
 }
 
-// blitPlaceholderRect draws one placeholder rectangle.
+// placeholderBlit is the canvas geometry of one placeholder rectangle.
+type placeholderBlit struct {
+	src                string
+	x, y, w, h         float32 // the whole image
+	wx0, wy0, wx1, wy1 float32 // the window: the cells that hold placeholders
+}
+
+// placeholderGeometry computes where one placeholder rectangle's image goes.
+// The background pass and the blit both use it, so they cannot disagree.
 //
 // The image is mapped onto the *placement's* rectangle, not onto the visible
 // cells: the placement origin is extrapolated backwards from the rectangle's
@@ -236,19 +272,18 @@ func mergePlaceholderRows(
 // window onto that mapping, which is what makes a partly-scrolled image line
 // up with the cells that survived.
 //
-// The window is applied with a clip only when it actually cuts the image
-// somewhere inside the viewport. An image that runs off the top of the
-// viewport needs no clip — the canvas already clips there — and that is the
-// common case, so the ordinary path stays a plain dc.Image.
-func (t *Term) blitPlaceholderRect(ds *drawState, rect *placeholderRect) {
+// Origins come from colX/rowY, the same pixel snapping the cell fills use, so
+// an image edge and the fill beside it land on the same pixel.
+func (t *Term) placeholderGeometry(
+	ds *drawState, rect *placeholderRect,
+) (placeholderBlit, bool) {
 	v, ok := ds.g.virtualImages[rect.imageID]
 	if !ok || v.Cols <= 0 || v.Rows <= 0 || v.WidthPx <= 0 || v.HeightPx <= 0 {
-		return
+		return placeholderBlit{}, false
 	}
+	yOff := ds.renderYOff
 
-	// Placement rectangle in canvas coordinates.
-	px := float32(rect.sc0-rect.dc0) * t.cellW
-	py := float32(rect.sr0-rect.dr0)*t.cellH + ds.renderYOff
+	// Placement rectangle in cells, then pixels.
 	pw := float32(v.Cols) * t.cellW
 	ph := float32(v.Rows) * t.cellH
 
@@ -256,32 +291,64 @@ func (t *Term) blitPlaceholderRect(ds *drawState, rect *placeholderRect) {
 	// (spec wording for virtual placements), anchored top-left so the tile
 	// grid the application addressed still starts at the placement's origin.
 	scale := min(pw/float32(v.WidthPx), ph/float32(v.HeightPx))
-	iw := float32(v.WidthPx) * scale
-	ih := float32(v.HeightPx) * scale
 
-	// The window: the cells actually holding placeholders.
-	wx0 := float32(rect.sc0) * t.cellW
-	wy0 := float32(rect.sr0)*t.cellH + ds.renderYOff
-	wx1 := float32(rect.sc1+1) * t.cellW
-	wy1 := float32(rect.sr1+1)*t.cellH + ds.renderYOff
+	p := placeholderBlit{
+		src: v.Src,
+		x:   t.colX(rect.sc0 - rect.dc0),
+		y:   t.rowY(rect.sr0-rect.dr0, yOff),
+		w:   float32(v.WidthPx) * scale,
+		h:   float32(v.HeightPx) * scale,
+		wx0: t.colX(rect.sc0),
+		wy0: t.rowY(rect.sr0, yOff),
+		wx1: t.colX(rect.sc1 + 1),
+		wy1: t.rowY(rect.sr1+1, yOff),
+	}
+	// Smooth scrolling shows part of one more row above row 0. The scan does not
+	// visit it, so extend the window when the image continues into it.
+	if ds.partialRow != nil && rect.sr0 == 0 && rect.dr0 > 0 &&
+		isPlaceholderCell(ds.partialRow[rect.sc0]) {
+		p.wy0 = t.rowY(-1, yOff)
+	}
+	return p, true
+}
+
+// blitPlaceholderRect draws one placeholder rectangle.
+//
+// The window is applied with a clip only when it actually cuts the image
+// somewhere inside the viewport. An image that runs off the top of the
+// viewport needs no clip — the canvas already clips there — and that is the
+// common case, so the ordinary path stays a plain dc.Image.
+func (t *Term) blitPlaceholderRect(ds *drawState, rect *placeholderRect) {
+	p, ok := t.placeholderGeometry(ds, rect)
+	if !ok {
+		return
+	}
 
 	// The paintable viewport. Anything the image spills outside this is
 	// clipped by the canvas anyway, so it must not count as a reason to clip.
-	vx0, vy0 := float32(0), float32(ds.renderTop)*t.cellH+ds.renderYOff
-	vx1 := float32(ds.cols) * t.cellW
-	vy1 := float32(ds.renderRows)*t.cellH + ds.renderYOff
+	vx0, vy0 := float32(0), t.rowY(ds.renderTop, ds.renderYOff)
+	vx1 := t.colX(ds.cols)
+	vy1 := t.rowY(ds.renderRows, ds.renderYOff)
 
 	// eps absorbs the float noise in cellW*column arithmetic; a fraction of a
 	// pixel of overhang is not a reason to take the clipped path.
 	const eps = 0.5
-	needClip := max(px, vx0) < wx0-eps || min(px+iw, vx1) > wx1+eps ||
-		max(py, vy0) < wy0-eps || min(py+ih, vy1) > wy1+eps
+	needClip := max(p.x, vx0) < p.wx0-eps || min(p.x+p.w, vx1) > p.wx1+eps ||
+		max(p.y, vy0) < p.wy0-eps || min(p.y+p.h, vy1) > p.wy1+eps
+
+	// The cell background shows through transparent pixels, as the protocol
+	// wants. The fill pass leaves this area out, so the image draw paints it.
+	// The default background is already on the canvas, so it is not painted again.
+	var bg gui.Color
+	if rect.bg != ds.g.defaultBG() {
+		bg = rect.bg
+	}
 
 	if needClip {
-		ds.dc.ImageClipped(px, py, iw, ih, v.Src,
-			gui.Opt[float32]{}, gui.Color{},
-			wx0, wy0, wx1-wx0, wy1-wy0)
+		ds.dc.ImageClipped(p.x, p.y, p.w, p.h, p.src,
+			gui.Opt[float32]{}, bg,
+			p.wx0, p.wy0, p.wx1-p.wx0, p.wy1-p.wy0)
 		return
 	}
-	ds.dc.Image(px, py, iw, ih, v.Src, gui.Opt[float32]{}, gui.Color{})
+	ds.dc.Image(p.x, p.y, p.w, p.h, p.src, gui.Opt[float32]{}, bg)
 }
