@@ -404,13 +404,39 @@ func (g *grid) deleteGraphics(id uint32, all bool) {
 // cellsForPixels converts a pixel size to the cell footprint that covers it,
 // rounding up. Falls back to a single cell when the cell size has not been
 // measured yet (no frame drawn). Caller holds Mu.
+//
+// The real cell size is fractional, but a client only sees whole pixels. An
+// image that it sized from a report must not get one row or column more than it
+// meant: that extra row holds the client's own text, and a repaint of it removes
+// the whole image (see occludeGraphics).
 func (g *grid) cellsForPixels(widthPx, heightPx int) (int, int) {
 	if g.CellPxW <= 0 || g.CellPxH <= 0 {
 		return 1, 1
 	}
-	cols := int(math.Ceil(float64(widthPx) / float64(g.CellPxW)))
-	rows := int(math.Ceil(float64(heightPx) / float64(g.CellPxH)))
-	return max(cols, 1), max(rows, 1)
+	return cellSpan(widthPx, g.CellPxW, g.Cols), cellSpan(heightPx, g.CellPxH, g.Rows)
+}
+
+// cellSpan is the number of cells that px pixels cover along one axis. cell is
+// the real size of one cell and must be positive. screen is the number of cells
+// on that axis.
+func cellSpan(px int, cell float32, screen int) int {
+	size := float64(cell)
+	// CSI 16 t reports the cell size rounded to a whole pixel. A client that
+	// multiplies a rounded-up value sends an exact multiple of it, which is more
+	// pixels than the real cells hold. The multiple gives the count it meant. Do
+	// not divide every size by the rounded value: the error adds up per cell, and
+	// a full-width image would lose columns.
+	//
+	// A full-screen size from CSI 14 t can also be such a multiple, so it is
+	// excluded here.
+	if r := int(math.Round(size)); float64(r) > size && px%r == 0 &&
+		px != int(math.Round(size*float64(screen))) {
+		return max(px/r, 1)
+	}
+	// CSI 14 t and TIOCSWINSZ report the rounded size of the whole area, which is
+	// at most 0.5px too large. Whole-number cell sizes give the same result with
+	// or without this term.
+	return max(int(math.Ceil((float64(px)-0.5)/size)), 1)
 }
 
 // addGraphicCells is AddGraphic with an explicit cell footprint. Non-positive
