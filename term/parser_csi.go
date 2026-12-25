@@ -269,12 +269,12 @@ func (p *parser) dispatchCSI(final byte) {
 			}
 		case 14: // report text-area size in pixels: CSI 4 ; height ; width t
 			if p.onReply != nil {
-				h, w := px(float32(p.g.Rows)*p.g.CellPxH), px(float32(p.g.Cols)*p.g.CellPxW)
+				h, w := areaPx(p.g.Rows, p.g.CellPxH), areaPx(p.g.Cols, p.g.CellPxW)
 				p.onReply([]byte("\x1b[4;" + strconv.Itoa(h) + ";" + strconv.Itoa(w) + "t"))
 			}
 		case 15: // report screen size in pixels: CSI 5 ; height ; width t
 			if p.onReply != nil {
-				h, w := px(float32(p.g.Rows)*p.g.CellPxH), px(float32(p.g.Cols)*p.g.CellPxW)
+				h, w := areaPx(p.g.Rows, p.g.CellPxH), areaPx(p.g.Cols, p.g.CellPxW)
 				p.onReply([]byte("\x1b[5;" + strconv.Itoa(h) + ";" + strconv.Itoa(w) + "t"))
 			}
 		case 16: // report cell size in pixels: CSI 6 ; height ; width t

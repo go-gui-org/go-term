@@ -1097,3 +1097,87 @@ func TestEncodePNGFile_FewAllocs(t *testing.T) {
 		t.Errorf("%.0f allocs per image; want <= 40", allocs)
 	}
 }
+
+// Size reports are rounded to whole pixels and the real cell is fractional. An
+// image sized from a report must get the cell count the client meant. A natural
+// image size must get the cells it really covers.
+func TestGrid_CellFootprint_RoundedCellReports(t *testing.T) {
+	tests := []struct {
+		name  string
+		sixel bool
+		cell  float32
+		px    int
+		want  int
+	}{
+		{"CSI 16t rounded up", true, 30.97, 186, 6},
+		{"CSI 16t rounded up, large error", true, 30.6, 186, 6},
+		{"CSI 16t rounded down", true, 30.3, 180, 6},
+		{"sixel whole-area size", true, 30.4, 1642, 54},
+		{"natural size that is a multiple", false, 15.5, 96, 7},
+		{"whole-area size", false, 30.4, 1642, 54},
+		{"whole-area size, cell rounded up", false, 15.5, 1240, 80},
+		{"one real extra pixel", false, 16, 17, 2},
+		{"one pixel", false, 16, 1, 1},
+		{"unmeasured", false, 0, 186, 1},
+		{"unmeasured sixel", true, 0, 186, 1},
+	}
+	for _, tt := range tests {
+		g := newGrid(10, 40)
+		g.CellPxW, g.CellPxH = tt.cell, tt.cell
+		footprint := g.cellsForPixels
+		if tt.sixel {
+			footprint = g.cellsForSixel
+		}
+		cols, rows := footprint(tt.px, tt.px)
+		if cols != tt.want || rows != tt.want {
+			t.Errorf("%s: %dpx at cell %v = %dx%d; want %dx%d",
+				tt.name, tt.px, tt.cell, cols, rows, tt.want, tt.want)
+		}
+	}
+}
+
+// A full-screen size must keep every cell. 32 cells of 15.5px are 496px, which is
+// also 31 times the reported 16px. 55 cells of 15.7px are 864px only in the
+// float32 arithmetic that the report uses.
+func TestGrid_CellFootprint_FullScreenSize(t *testing.T) {
+	for _, tt := range []struct {
+		cell  float32
+		cells int
+	}{{15.5, 32}, {15.7, 55}} {
+		g := newGrid(tt.cells, tt.cells)
+		g.CellPxW, g.CellPxH = tt.cell, tt.cell
+		px := areaPx(tt.cells, tt.cell)
+		for name, footprint := range map[string]func(int, int) (int, int){
+			"pixels": g.cellsForPixels, "sixel": g.cellsForSixel,
+		} {
+			if cols, rows := footprint(px, px); cols != tt.cells || rows != tt.cells {
+				t.Errorf("%s: %dpx at cell %v = %dx%d; want %dx%d",
+					name, px, tt.cell, cols, rows, tt.cells, tt.cells)
+			}
+		}
+	}
+}
+
+// diurnal's thumbnails: six rows of the reported 31px cell make a 186px sixel. Text
+// on the row below (a selection border) must not remove the image.
+func TestParser_DCS_SixelFractionalCellKeepsRowBelow(t *testing.T) {
+	g := newGrid(10, 40)
+	g.CellPxW, g.CellPxH = 15.4, 30.97
+	p := newParser(g)
+	p.SetGraphicsDir(t.TempDir())
+	// 31 sixel bands of 6px each = 186px.
+	body := "#0" + strings.Repeat("~-", 30) + "~"
+	p.Feed([]byte("\x1bP" + sixelPayload("", body) + "\x1b\\"))
+	if len(g.Graphics) != 1 {
+		t.Fatalf("got %d graphics; want 1", len(g.Graphics))
+	}
+
+	p.Feed([]byte("\x1b[7;1Hx")) // seventh screen row, just below the image
+	if len(g.Graphics) != 1 {
+		t.Fatal("image removed by text on the row below it")
+	}
+	p.Feed([]byte("\x1b[6;1Hx")) // the image's last row
+	if len(g.Graphics) != 0 {
+		t.Fatal("image survived text written on its last row")
+	}
+}

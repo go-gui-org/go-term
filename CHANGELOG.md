@@ -44,6 +44,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Sixel images no longer vanish when the client repaints the row or column next
+  to them, such as a selection border in `diurnal`. The cell size is fractional
+  but is reported in whole pixels, so an image could get one row or column more
+  than the client meant.
 - A selection now stays on its text when output scrolls the terminal. Before,
   the highlight stayed at the same screen position once the scrollback was full,
   on the alternate screen, inside a scroll region, or with scrollback off. The

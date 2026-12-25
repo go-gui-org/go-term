@@ -401,16 +401,71 @@ func (g *grid) deleteGraphics(id uint32, all bool) {
 	}
 }
 
+// areaPx is the whole-pixel size of n cells, as the size reports (CSI 14 t,
+// TIOCSWINSZ) give it. The footprint code must use the same arithmetic to
+// recognize such a size. The explicit float32 conversion stops the compiler from
+// fusing the multiply and add, which can change the result by one pixel.
+func areaPx(n int, cell float32) int {
+	return int(float32(float32(n)*cell) + 0.5)
+}
+
 // cellsForPixels converts a pixel size to the cell footprint that covers it,
 // rounding up. Falls back to a single cell when the cell size has not been
 // measured yet (no frame drawn). Caller holds Mu.
+//
+// The real cell size is fractional, but a client only sees whole pixels. An
+// image that it sized from a report must not get one row or column more than it
+// meant: that extra row holds the client's own text, and a repaint of it removes
+// the whole image (see occludeGraphics).
 func (g *grid) cellsForPixels(widthPx, heightPx int) (int, int) {
 	if g.CellPxW <= 0 || g.CellPxH <= 0 {
 		return 1, 1
 	}
-	cols := int(math.Ceil(float64(widthPx) / float64(g.CellPxW)))
-	rows := int(math.Ceil(float64(heightPx) / float64(g.CellPxH)))
-	return max(cols, 1), max(rows, 1)
+	return cellSpan(widthPx, g.CellPxW, g.Cols), cellSpan(heightPx, g.CellPxH, g.Rows)
+}
+
+// cellsForSixel is cellsForPixels for a sixel image. Sixel has no way to give a
+// size in cells, so a client builds the pixel size from the cell size that
+// CSI 16 t reports. Other image sizes (a file's natural size) must not get this
+// treatment. Caller holds Mu.
+func (g *grid) cellsForSixel(widthPx, heightPx int) (int, int) {
+	if g.CellPxW <= 0 || g.CellPxH <= 0 {
+		return 1, 1
+	}
+	return sixelSpan(widthPx, g.CellPxW, g.Cols), sixelSpan(heightPx, g.CellPxH, g.Rows)
+}
+
+// cellSpan is the number of cells that px pixels cover along one axis. cell is
+// the real size of one cell and must be positive. screen is the number of cells
+// on that axis.
+func cellSpan(px int, cell float32, screen int) int {
+	// A size for the full screen keeps every cell.
+	if px == areaPx(screen, cell) {
+		return max(screen, 1)
+	}
+	// A whole-area size is rounded, so it is at most 0.5px too large. Whole-number
+	// cell sizes give the same result with or without this term.
+	return max(int(math.Ceil((float64(px)-0.5)/float64(cell))), 1)
+}
+
+// sixelSpan is cellSpan, plus the CSI 16 t case. That report rounds the cell size
+// to a whole pixel. A client that multiplies a rounded-up value sends an exact
+// multiple of it, which is more pixels than the real cells hold; the multiple
+// gives the count it meant. Do not divide every size by the rounded value: the
+// error adds up per cell, and a large image would lose rows or columns.
+func sixelSpan(px int, cell float32, screen int) int {
+	r := int(math.Round(float64(cell)))
+	if float32(r) > cell && px%r == 0 && px != areaPx(screen, cell) {
+		return max(px/r, 1)
+	}
+	return cellSpan(px, cell, screen)
+}
+
+// addSixel is AddGraphic with the sixel footprint rule (see cellsForSixel).
+// Caller holds Mu.
+func (g *grid) addSixel(src string, widthPx, heightPx int) (int, int) {
+	cols, rows := g.cellsForSixel(widthPx, heightPx)
+	return g.addGraphicCells(src, widthPx, heightPx, cols, rows)
 }
 
 // addGraphicCells is AddGraphic with an explicit cell footprint. Non-positive
