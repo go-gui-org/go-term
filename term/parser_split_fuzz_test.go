@@ -25,27 +25,37 @@ package term
 // Compared state: every field of grid and parser (reflect.DeepEqual on the
 // structs, unexported fields included), all parser hook captures (replies,
 // titles, clipboard, notifications, downloads, OSC 133 commands), and the
-// bytes of every decoded image file.
+// complete decoded-file inventory of each run's graphics directory.
 //
-// Six rewrites make two runs of the same input comparable. Each one is a
+// Seven rewrites make two runs of the same input comparable. Each one is a
 // documented exclusion, not a silent skip:
 //
 //   1. grid.SyncBegan holds a wall-clock stamp. The input bytes do not set
 //      it, and two runs cannot share a timestamp. The comparison zeroes it.
 //   2. Image paths carry the per-run graphics directory. The file basename
-//      is a content hash, so the comparison keeps the basename and also
-//      compares the file bytes.
+//      is a content hash, so the comparison keeps the basename and compares
+//      each run's decoded-file inventory, byte by byte.
 //   3. The parser hooks are closures over each run's capture buffers. The
 //      comparison nils the hook fields and compares the captures, which are
 //      the observable output of those hooks.
 //   4. parser.g points at the run's own grid. The comparison nils it and
 //      compares the grids directly.
 //   5. parser.graphicsDir is the per-run directory for decoded images. The
-//      comparison zeroes it; the image file bytes are compared instead.
+//      comparison zeroes it; the inventory comparison covers the files.
 //   6. parser.utf is a 4-byte scratch array. Only utf[:utfLen] carries a
 //      partial rune; the parser never reads past utfLen. The comparison
 //      clears the dead tail, so scratch residue from different byte paths
 //      cannot read as a state difference. utfLen itself is compared.
+//   7. kittyStore eviction picks its victim from Go map iteration order
+//      (parser_apc.go evictKittyStore), so at the 256-entry cap two runs
+//      of one input can drop different ids. At cap the comparison requires
+//      equal sizes and equal entries for the ids both runs kept; the
+//      dropped ids may differ. The same holds for the file inventory,
+//      because eviction deletes the victim's file. A store below cap
+//      proves no eviction ran, so below cap both comparisons stay exact.
+//      Eviction followed by an explicit delete can end below cap with the
+//      divergence still inside; that takes over 256 complete transmissions
+//      plus a delete, which no seed contains and mutation cannot build.
 
 import (
 	"bytes"
@@ -164,31 +174,57 @@ func randomCuts(data []byte, seed uint64) []int {
 	return slices.Compact(cuts)
 }
 
-// imageFiles maps each image basename to its full path for one run. The
-// decoder names files by content hash, so equal pixel content gives an equal
-// basename in every run. normalizeForCompare may already have stripped the
-// directory from Src, so the full path is rebuilt from the run's dir.
-func (r *splitRun) imageFiles() map[string]string {
-	m := make(map[string]string)
-	add := func(src string) {
-		if src != "" {
-			name := filepath.Base(src)
-			m[name] = filepath.Join(r.dir, name)
+// dirInventory reads every file in the run's graphics directory, name to
+// bytes. Each run owns its directory, so the inventory is exactly what that
+// run decoded and left on disk. This includes files no state entry
+// references anymore, such as a U=1 transmission without i=: kittyFinish
+// writes the PNG, kittyDisplay refuses the id-0 virtual placement, and the
+// orphan file stays. Eviction deletes a victim's file, so the inventory
+// also proves that both runs deleted the same files.
+func dirInventory(t *testing.T, dir string) map[string][]byte {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("ReadDir(%q): %v", dir, err)
+	}
+	inv := make(map[string][]byte, len(entries))
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			t.Fatalf("ReadFile(%q): %v", e.Name(), err)
+		}
+		inv[e.Name()] = data
+	}
+	return inv
+}
+
+// inventoryNames lists an inventory's file names in sorted order, so a
+// failure message is deterministic.
+func inventoryNames(inv map[string][]byte) []string {
+	names := make([]string, 0, len(inv))
+	for name := range inv {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// reducedKitty returns a fresh store that holds only the ids present in
+// both runs. evictKittyStore picks its victim from map iteration order, so
+// at cap two runs of one input keep different ids (exclusion 7). The ids
+// both runs kept must still match exactly, so the returned map keeps every
+// common entry whole and drops only the victims.
+func reducedKitty(a, b map[uint32]kittyEntry) map[uint32]kittyEntry {
+	out := make(map[uint32]kittyEntry, len(a))
+	for id, e := range a {
+		if _, ok := b[id]; ok {
+			out[id] = e
 		}
 	}
-	for i := range r.g.Graphics {
-		add(r.g.Graphics[i].Src)
-	}
-	for i := range r.g.mainSaved.graphics {
-		add(r.g.mainSaved.graphics[i].Src)
-	}
-	for _, v := range r.g.virtualImages {
-		add(v.Src)
-	}
-	for _, e := range r.p.kittyStore {
-		add(e.path)
-	}
-	return m
+	return out
 }
 
 // normalizeForCompare rewrites run state in place. The rewrites are the
@@ -235,9 +271,20 @@ func (r *splitRun) normalizeForCompare() {
 // names the first differing field and quotes the input bytes.
 func requireSameState(t *testing.T, label string, a, b *splitRun, data []byte) {
 	t.Helper()
-	filesA, filesB := a.imageFiles(), b.imageFiles()
+	// Eviction tolerance, exclusion 7: a store at cap means an eviction
+	// ran, and the victim choice is map-order nondeterminism. The parser
+	// comparison below works on per-call copies, so reducing a copy cannot
+	// leak into the next comparison that reuses this run. Unequal sizes
+	// never take this path, so a size difference still fails exactly.
+	atCap := len(a.p.kittyStore) == maxKittyStoreEntries &&
+		len(b.p.kittyStore) == maxKittyStoreEntries
 	a.normalizeForCompare()
 	b.normalizeForCompare()
+	pa, pb := *a.p, *b.p
+	if atCap {
+		pa.kittyStore = reducedKitty(a.p.kittyStore, b.p.kittyStore)
+		pb.kittyStore = reducedKitty(b.p.kittyStore, a.p.kittyStore)
+	}
 
 	if !reflect.DeepEqual(a.g, b.g) {
 		path, desc := walkDiff("grid", reflect.ValueOf(a.g), reflect.ValueOf(b.g))
@@ -245,8 +292,8 @@ func requireSameState(t *testing.T, label string, a, b *splitRun, data []byte) {
 			"first difference: %s\n%s\ninput: %q",
 			label, desc, path, data)
 	}
-	if !reflect.DeepEqual(a.p, b.p) {
-		path, desc := walkDiff("parser", reflect.ValueOf(a.p), reflect.ValueOf(b.p))
+	if !reflect.DeepEqual(pa, pb) {
+		path, desc := walkDiff("parser", reflect.ValueOf(&pa), reflect.ValueOf(&pb))
 		t.Fatalf("split changed the parser state (%s).\n"+
 			"first difference: %s\n%s\ninput: %q",
 			label, desc, path, data)
@@ -275,24 +322,35 @@ func requireSameState(t *testing.T, label string, a, b *splitRun, data []byte) {
 		t.Fatalf("OSC 133 commands differ (%s).\nwhole: %q\nsplit: %q\ninput: %q",
 			label, a.commands, b.commands, data)
 	}
-	for name, pathA := range filesA {
-		pathB, ok := filesB[name]
-		if !ok {
-			t.Fatalf("image %q exists only in the whole run (%s)", name, label)
+	invA, invB := dirInventory(t, a.dir), dirInventory(t, b.dir)
+	if atCap {
+		// Eviction may have deleted a different victim's file in each
+		// run, so a name present in only one directory is expected.
+		// Files both runs kept must still be identical.
+		for name, contents := range invA {
+			if other, ok := invB[name]; ok && !bytes.Equal(contents, other) {
+				t.Fatalf("decoded file %q differs (%s): %d vs %d bytes\n"+
+					"input: %q", name, label, len(contents), len(other), data)
+			}
 		}
-		fileA, errA := os.ReadFile(pathA)
-		fileB, errB := os.ReadFile(pathB)
-		if errA != nil || errB != nil {
-			t.Fatalf("image %q read failed (%s): %v / %v", name, label, errA, errB)
+		return
+	}
+	if len(invA) != len(invB) {
+		t.Fatalf("decoded-file count differs (%s): %d vs %d\n"+
+			"whole: %q\nsplit: %q\ninput: %q",
+			label, len(invA), len(invB),
+			inventoryNames(invA), inventoryNames(invB), data)
+	}
+	for name, fileA := range invA {
+		fileB, ok := invB[name]
+		if !ok {
+			t.Fatalf("decoded file %q exists only in the whole run (%s)\n"+
+				"whole: %q\nsplit: %q\ninput: %q",
+				name, label, inventoryNames(invA), inventoryNames(invB), data)
 		}
 		if !bytes.Equal(fileA, fileB) {
-			t.Fatalf("image file %q differs (%s): %d vs %d bytes",
-				name, label, len(fileA), len(fileB))
-		}
-	}
-	for name := range filesB {
-		if _, ok := filesA[name]; !ok {
-			t.Fatalf("image %q exists only in the split run (%s)", name, label)
+			t.Fatalf("decoded file %q differs (%s): %d vs %d bytes\ninput: %q",
+				name, label, len(fileA), len(fileB), data)
 		}
 	}
 }
@@ -403,6 +461,17 @@ const png1x1Base64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ" +
 func FuzzSplitInvariance(f *testing.F) {
 	png := png1x1Base64
 	mid := len(png) / 2
+	// 256 store-only transmissions fill the off-screen cache; the 257th
+	// evicts, so this seed exercises the eviction tolerance (exclusion 7)
+	// on every seed run.
+	var capSeed bytes.Buffer
+	for id := 1; id <= maxKittyStoreEntries+1; id++ {
+		fmt.Fprintf(&capSeed, "\x1b_Ga=t,f=100,i=%d,q=1;%s\x1b\\", id, png)
+	}
+	// A U=1 transmission without i=: kittyFinish writes the PNG,
+	// kittyDisplay refuses the id-0 virtual placement, and the orphan
+	// file stays on disk for the inventory comparison to catch.
+	orphanSeed := "\x1b_Ga=T,U=1,f=100,q=1;" + png + "\x1b\\"
 	seeds := append([][]byte{
 		[]byte("hello\r\nworld"),
 		[]byte("\x1b[31mred\x1b[0m plain"),
@@ -425,6 +494,8 @@ func FuzzSplitInvariance(f *testing.F) {
 		[]byte("\x1b_Ga=T,f=100,i=11,m=1,q=1;" + png[:mid] + "\x1b\\" +
 			"\x1b_Gm=0,q=1;" + png[mid:] + "\x1b\\"), // kitty chunked image
 		[]byte("\x1b_Ga=T,f=24,s=4,v=1,q=2;aGVsbG8=\x1b\\"), // kitty raw RGB
+		capSeed.Bytes(),    // 257 store-only images: eviction at cap
+		[]byte(orphanSeed), // decoded file no state entry references
 		[]byte("\x1b]1337;File=name=AAABAAAA;size=5;inline=0:aGVsbG8=\x07"),
 		[]byte("\x1b]9;4;1;50\x07progress"),
 		[]byte("\x1bcreset\x1b[!p"),
