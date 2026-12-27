@@ -207,7 +207,9 @@ func xdParseCPR(out []byte) (row, col int, ok bool) {
 	return 0, 0, false
 }
 
-// xdParseInt reads a decimal number stopped by stop or end of slice.
+// xdParseInt reads a decimal number stopped by stop or end of slice. The
+// stop byte must be present: a reply cut off mid-parameter ("\x1b[12;34"
+// with no R) is an incomplete transfer, not a valid smaller number.
 func xdParseInt(b []byte, j *int, stop byte) (int, bool) {
 	start := *j
 	for *j < len(b) && b[*j] >= '0' && b[*j] <= '9' {
@@ -216,12 +218,10 @@ func xdParseInt(b []byte, j *int, stop byte) (int, bool) {
 	if *j == start {
 		return 0, false
 	}
-	if *j < len(b) && b[*j] != stop {
+	if *j >= len(b) || b[*j] != stop {
 		return 0, false
 	}
-	if *j < len(b) {
-		*j++ // consume the stop byte
-	}
+	*j++ // consume the stop byte
 	n, err := strconv.Atoi(string(b[start : *j-1]))
 	if err != nil {
 		return 0, false
@@ -440,13 +440,16 @@ func xdSGRCodes(g *grid, r, c int) []string {
 
 // ---- the per-case comparison ----------------------------------------------
 
-// xdMismatch describes one detected divergence.
+// xdMismatch describes one detected divergence. sample holds the SGR
+// sample cells the case compared, so a later replay of the same input
+// can reproduce an attribute-only mismatch.
 type xdMismatch struct {
 	kind    string // "cursor", "chars" or "sgr"
 	input   string // the test-case bytes (already reset-excluded)
 	detail  string // human-readable comparison
 	xCells  string // xterm view per differing cell, for the report
 	goCells string // go-term view per differing cell, for the report
+	sample  [][2]int
 }
 
 // xdRunCase drives both terminals with input (a reset is applied first to
@@ -539,8 +542,13 @@ func xdRunCase(s *xdSession, g *grid, p *parser, input []byte,
 
 	// --- attributes (sampled cells) ---
 	// The SGR replies sit in the stream after CPR and the checksum, in
-	// sample order; xdCompareSGRSamples walks them.
-	return xdCompareSGRSamples(s, g, input, sgrSample, out)
+	// sample order; xdCompareSGRSamples walks them. The sample rides on
+	// the mismatch so a replay can reproduce it.
+	if m := xdCompareSGRSamples(s, g, input, sgrSample, out); m != nil {
+		m.sample = sgrSample
+		return m
+	}
+	return nil
 }
 
 // xdCompareSGRSamples walks the reply stream for the SGR samples. The

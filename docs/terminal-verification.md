@@ -38,7 +38,7 @@ Run the differential tests against a real xterm. The container from
 `XTERM_DIFF_ADDR`:
 
 ```bash
-XTERM_DIFF_ADDR=127.0.0.1:7777 GOWORK=off go test ./term -run TestXtermDiff -v
+XTERM_DIFF_ADDR=127.0.0.1:7777 GOWORK=off go test ./term -run TestXtermDiff -v -timeout=0
 ```
 
 ## Capability Matrix

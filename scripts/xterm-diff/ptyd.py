@@ -37,6 +37,11 @@ MGMT_PORT = int(os.environ.get("PTYD_PORT", "7777"))
 REGISTRY_PORT = int(os.environ.get("PTYD_REGISTRY_PORT", "7778"))
 DISPLAY = os.environ.get("DISPLAY", ":99")
 
+# Per-session xterm stderr logs go here, never the pty (they would
+# render on the screen under test). The directory is the container's
+# private, user-owned log directory, created by the Dockerfile.
+ERR_DIR = "/var/lib/ptyd"
+
 _lock = threading.Lock()
 _sessions = {}  # sid(str) -> {"proc":, "sock":, "buf":, "rstate":, "rseen":}
 _next_sid = [1]
@@ -166,14 +171,22 @@ def spawn(cols, rows, resources):
         sid = _next_sid[0]
         _next_sid[0] += 1
         sid = str(sid)
-        _sessions[sid] = {"proc": None, "sock": None}
+        _sessions[sid] = {"proc": None, "sock": None,
+                          "io": threading.Lock()}
     args = cmd[:]
     args[args.index("SID_PLACEHOLDER")] = sid
-    err = open("/tmp/ptyd-err/xterm-%s.err" % sid, "wb")
-    proc = subprocess.Popen(
-        args, stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL, stderr=err,
-        env=env, close_fds=True, start_new_session=True)
+    err = open(os.path.join(ERR_DIR, "xterm-%s.err" % sid), "wb")
+    try:
+        proc = subprocess.Popen(
+            args, stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=err,
+            env=env, close_fds=True, start_new_session=True)
+    except Exception:
+        # The reserved entry must not outlive a failed spawn.
+        err.close()
+        with _lock:
+            _sessions.pop(sid, None)
+        raise
     with _lock:
         _sessions[sid]["proc"] = proc
         _sessions[sid]["err"] = err
@@ -186,82 +199,18 @@ def spawn(cols, rows, resources):
         if proc.poll() is not None:
             break
         time.sleep(0.02)
+    # Failed spawn: the caller gets no sid and cannot kill the session,
+    # so the process and every resource are cleaned up here.
     with _lock:
-        _sessions.pop(sid, None)
+        s = _sessions.pop(sid, None)
+    if s is not None:
+        _terminate_session(s)
     raise RuntimeError("bridge did not register (xterm exited?)")
 
 
-def session_send(sid, data, expect, quiet_ms, max_ms):
-    with _lock:
-        s = _sessions.get(sid)
-    if s is None or s.get("sock") is None:
-        raise RuntimeError("no such session")
-    sock = s["sock"]
-    sock.setblocking(False)
-    try:
-        sock.sendall(data)
-    except OSError as e:
-        raise RuntimeError("send failed: %s" % e)
-    # `expect` counts replies NEW to this send: the scanner count is
-    # cumulative over the session's life, so compare against the count at
-    # send start.
-    base = s["rseen"]
-    deadline = time.monotonic() + max_ms / 1000.0
-    quiet = quiet_ms / 1000.0
-    last_data = time.monotonic()
-    out = bytearray()
-
-    def pump(timeout):
-        r, _, _ = select.select([sock], [], [], timeout)
-        if not r:
-            return True
-        try:
-            chunk = sock.recv(65536)
-        except (BlockingIOError, InterruptedError):
-            return True
-        except OSError:
-            return False
-        if not chunk:
-            return False
-        out.extend(chunk)
-        s["rseen"], s["rstate"] = _scan(chunk, s["rstate"], s["rseen"])
-        return True
-
-    while True:
-        now = time.monotonic()
-        have = s["rseen"] - base
-        if expect > 0 and have >= expect:
-            # All expected replies are in. Drain until 60ms of silence so
-            # nothing is left in the socket to pollute the next send.
-            sweep_deadline = time.monotonic() + 0.5
-            last = time.monotonic()
-            while time.monotonic() < sweep_deadline:
-                before = len(out)
-                if not pump(0.06):
-                    break
-                if len(out) > before:
-                    last = time.monotonic()
-                elif time.monotonic() - last >= 0.06:
-                    break
-            break
-        if now >= deadline:
-            break
-        if expect <= 0 and now - last_data >= quiet:
-            break
-        timeout = 0.05 if expect > 0 else min(quiet, 0.1)
-        before = len(out)
-        if not pump(timeout):
-            break
-        if len(out) > before:
-            last_data = time.monotonic()
-    return bytes(out), s["rseen"] - base
-
-
-def kill_session(sid):
-    with _lock:
-        s = _sessions.pop(sid, None)
-    if s is None:
-        return
+def _terminate_session(s):
+    """Stop the session's xterm and close its resources. The caller has
+    already removed the session from _sessions."""
     sock = s.get("sock")
     if sock is not None:
         try:
@@ -287,6 +236,87 @@ def kill_session(sid):
             err.close()
         except OSError:
             pass
+
+
+def session_send(sid, data, expect, quiet_ms, max_ms):
+    with _lock:
+        s = _sessions.get(sid)
+    if s is None or s.get("sock") is None:
+        raise RuntimeError("no such session")
+    sock = s["sock"]
+    # One send at a time per session. Two management connections could
+    # otherwise drain the same reply stream into different callers, and
+    # a reply read by one would count toward the other's expect. The
+    # deadline starts after the lock is acquired, so a queued send still
+    # gets its full time budget.
+    with s["io"]:
+        sock.setblocking(False)
+        try:
+            sock.sendall(data)
+        except OSError as e:
+            raise RuntimeError("send failed: %s" % e)
+        # `expect` counts replies NEW to this send: the scanner count is
+        # cumulative over the session's life, so compare against the
+        # count at send start.
+        base = s["rseen"]
+        deadline = time.monotonic() + max_ms / 1000.0
+        quiet = quiet_ms / 1000.0
+        last_data = time.monotonic()
+        out = bytearray()
+
+        def pump(timeout):
+            r, _, _ = select.select([sock], [], [], timeout)
+            if not r:
+                return True
+            try:
+                chunk = sock.recv(65536)
+            except (BlockingIOError, InterruptedError):
+                return True
+            except OSError:
+                return False
+            if not chunk:
+                return False
+            out.extend(chunk)
+            s["rseen"], s["rstate"] = _scan(chunk, s["rstate"], s["rseen"])
+            return True
+
+        while True:
+            now = time.monotonic()
+            have = s["rseen"] - base
+            if expect > 0 and have >= expect:
+                # All expected replies are in. Drain until 60ms of silence
+                # so nothing is left in the socket to pollute the next
+                # send.
+                sweep_deadline = time.monotonic() + 0.5
+                last = time.monotonic()
+                while time.monotonic() < sweep_deadline:
+                    before = len(out)
+                    if not pump(0.06):
+                        break
+                    if len(out) > before:
+                        last = time.monotonic()
+                    elif time.monotonic() - last >= 0.06:
+                        break
+                break
+            if now >= deadline:
+                break
+            if expect <= 0 and now - last_data >= quiet:
+                break
+            timeout = 0.05 if expect > 0 else min(quiet, 0.1)
+            before = len(out)
+            if not pump(timeout):
+                break
+            if len(out) > before:
+                last_data = time.monotonic()
+        return bytes(out), s["rseen"] - base
+
+
+def kill_session(sid):
+    with _lock:
+        s = _sessions.pop(sid, None)
+    if s is None:
+        return
+    _terminate_session(s)
 
 
 def reap():
@@ -369,7 +399,7 @@ def handle_conn(conn):
 
 
 def main():
-    os.makedirs("/tmp/ptyd-err", exist_ok=True)
+    os.makedirs(ERR_DIR, exist_ok=True)
     print("ptyd: xterm version: %s" % xterm_version(), flush=True)
     threading.Thread(target=registry_server, daemon=True).start()
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)

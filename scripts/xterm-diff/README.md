@@ -9,8 +9,12 @@ the host can act as the application.
 
 ```bash
 docker build -t xterm-diff scripts/xterm-diff
-docker run -d --name xterm-diff -p 7777:7777 xterm-diff
+docker run -d --name xterm-diff -p 127.0.0.1:7777:7777 xterm-diff
 ```
+
+The service has no authentication, so the port is published on loopback only.
+Publish it on another interface only as an explicit choice, on a network you
+trust.
 
 The service answers on port 7777 with a JSON-lines protocol: `ping`, `new`
 (spawn a session), `send` (write bytes, read replies), `kill`. See `ptyd.py` for
@@ -20,8 +24,12 @@ stdio to the service.
 ## Run the differential tests
 
 ```bash
-XTERM_DIFF_ADDR=127.0.0.1:7777 go test ./term -run TestXtermDiff -v
+XTERM_DIFF_ADDR=127.0.0.1:7777 go test ./term -run TestXtermDiff -v -timeout=0
 ```
+
+The default run is 10,000 cases and takes 15 to 25 minutes, so the test timeout
+is disabled. For a short run, set a limit again and lower the case count, for
+example `-timeout=10m` with `XTERM_DIFF_N=500`.
 
 The tests skip when `XTERM_DIFF_ADDR` is not set, so CI and a plain
 `go test ./...` never need the container.

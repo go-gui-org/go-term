@@ -82,6 +82,9 @@ Thumbs.db
 # Graphify
 graphify-out/
 
+# Python bytecode from local runs of scripts/xterm-diff
+__pycache__/
+
 # Anitivibe
 deep-dive/
 

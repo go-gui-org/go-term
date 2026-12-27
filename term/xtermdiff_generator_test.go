@@ -389,28 +389,46 @@ func TestXtermDiffProbe(t *testing.T) {
 
 	// Each entry feeds both terminals the same stream and expects the
 	// harness to find NO mismatch — the model check — while individual
-	// raw readbacks assert the known xterm values.
+	// raw readbacks assert the known xterm values. The sample cells make
+	// each case also compare cell attributes, so the Go SGR model is
+	// validated here, not only in the full differential run.
 	type pc struct {
-		name string
-		in   string
+		name   string
+		in     string
+		sample [][2]int
 	}
+	sampleAt := func(cells ...[2]int) [][2]int { return cells }
 	cases := []pc{
-		{"plain A", "\x1b[2J\x1b[H\x1b[0m\x1b[1;1HA"},
-		{"text rows", "\x1b[2J\x1b[H\x1b[0mAB\rCD\x1b[3;3HEF"},
-		{"wide lead/cont", "\x1b[2J\x1b[H\x1b[0m\x1b[1;1H世x"},
-		{"combining NFC", "\x1b[2J\x1b[H\x1b[0m\x1b[1;1He\u0301x"},
-		{"non-composable mark", "\x1b[2J\x1b[H\x1b[0m\x1b[1;1Hq\u0301x"},
-		{"attrs no checksum effect", "\x1b[2J\x1b[H\x1b[0m\x1b[1;7;31;44mA"},
-		{"DECALN", "\x1b#8"},
-		{"pending wrap", "\x1b[2J\x1b[H\x1b[0m" + strings.Repeat("A", 80)},
-		{"scroll region", "\x1b[2J\x1b[H\x1b[0m\x1b[2;5r\x1b[3;1H\n\nx"},
-		{"margins", "\x1b[2J\x1b[H\x1b[0m\x1b[?69h\x1b[11;60s\x1b[1;1Habc"},
-		{"alt screen RIS exit", "\x1b[1;1HM\x1b[?1049h\x1b[1;1HA\x1bc\x1b[?1049l"},
-		{"insert delete", "\x1b[2J\x1b[H\x1b[0mabcdef\x1b[1;3H\x1b[2@"},
-		{"SGR erase BCE", "\x1b[2J\x1b[H\x1b[0m\x1b[41m\x1b[2J\x1b[H\x1b[0mX"},
+		{"plain A", "\x1b[2J\x1b[H\x1b[0m\x1b[1;1HA", sampleAt([2]int{0, 0})},
+		{"text rows", "\x1b[2J\x1b[H\x1b[0mAB\rCD\x1b[3;3HEF",
+			sampleAt([2]int{0, 0}, [2]int{2, 2})},
+		{"wide lead/cont", "\x1b[2J\x1b[H\x1b[0m\x1b[1;1H世x",
+			sampleAt([2]int{0, 0}, [2]int{0, 1})},
+		{"combining NFC", "\x1b[2J\x1b[H\x1b[0m\x1b[1;1He\u0301x",
+			sampleAt([2]int{0, 0})},
+		{"non-composable mark", "\x1b[2J\x1b[H\x1b[0m\x1b[1;1Hq\u0301x",
+			sampleAt([2]int{0, 0})},
+		{"attrs no checksum effect", "\x1b[2J\x1b[H\x1b[0m\x1b[1;7;31;44mA",
+			sampleAt([2]int{0, 0})},
+		{"DECALN", "\x1b#8", sampleAt([2]int{0, 0})},
+		{"pending wrap", "\x1b[2J\x1b[H\x1b[0m" + strings.Repeat("A", 80),
+			sampleAt([2]int{0, 0})},
+		{"scroll region", "\x1b[2J\x1b[H\x1b[0m\x1b[2;5r\x1b[3;1H\n\nx",
+			sampleAt([2]int{0, 0})},
+		{"margins", "\x1b[2J\x1b[H\x1b[0m\x1b[?69h\x1b[11;60s\x1b[1;1Habc",
+			sampleAt([2]int{0, 0})},
+		{"alt screen RIS exit",
+			"\x1b[1;1HM\x1b[?1049h\x1b[1;1HA\x1bc\x1b[?1049l",
+			sampleAt([2]int{0, 0})},
+		{"insert delete", "\x1b[2J\x1b[H\x1b[0mabcdef\x1b[1;3H\x1b[2@",
+			sampleAt([2]int{0, 0}, [2]int{0, 2})},
+		// The erase runs under SGR 41, so the erased cell carries bg 41
+		// in both terminals (BCE); X itself is written after SGR 0.
+		{"SGR erase BCE", "\x1b[2J\x1b[H\x1b[0m\x1b[41m\x1b[2J\x1b[H\x1b[0mX",
+			sampleAt([2]int{0, 0}, [2]int{2, 2})},
 	}
 	for _, cs := range cases {
-		if m := xdRunCase(s, g, p, []byte(cs.in), nil); m != nil {
+		if m := xdRunCase(s, g, p, []byte(cs.in), cs.sample); m != nil {
 			t.Errorf("%s: unexpected mismatch: %s | %s | xterm cells %s | "+
 				"go cells %s", cs.name, m.kind, m.detail, m.xCells, m.goCells)
 		}
@@ -438,8 +456,11 @@ func TestXtermDiffProbe(t *testing.T) {
 	if codes, ok := xdFindSGR(out); !ok {
 		t.Errorf("no SGR reply for bold+30: %q", xdQuote(out))
 	} else if xdSGRSet(codes) != "1;90" {
-		t.Logf("bold+30 reports %s (model says 1;90) — model adjusted",
-			xdSGRSet(codes))
+		// The Go model (xdColorCode) maps bold + ANSI 30-37 onto the
+		// bright 90-97 range, matching xterm's bold-colors behavior.
+		// A different reply means the model no longer matches xterm.
+		t.Errorf("bold+30 SGR model mismatch: xterm reports %s, model says "+
+			"1;90", xdSGRSet(codes))
 	}
 	// DECIC/DECDC support probe (informational).
 	s.xfer2(t, "\x1b[0m\x1b[2J\x1b[Habc\rdef")
@@ -625,8 +646,11 @@ func xdHasCSI(input []byte, final byte) bool {
 }
 
 // xdDedupe groups failures into semantic families (xdFamily), shrinks one
-// shortest-input representative per family for the canonical minimal
-// reproducer, and attributes every failure to its family.
+// representative per family for the canonical minimal reproducer, and
+// attributes every failure to its family. Known families collapse on their
+// (kind, family) key. Unexplained failures ("other") each get their own
+// entry — distinct unknown defects must not hide behind one bucket — and
+// only those are capped, so pathological inputs cannot dominate the run.
 func xdDedupe(t *testing.T, s *xdSession, g *grid, p *parser,
 	failures []xdiffFailure) []*xdDiffFamily {
 
@@ -636,6 +660,10 @@ func xdDedupe(t *testing.T, s *xdSession, g *grid, p *parser,
 	for _, f := range failures {
 		fam := xdFamily(f.m.kind, xdConcat(f.ops))
 		key := f.m.kind + "|" + fam
+		if fam == "other" {
+			// Every unexplained failure is its own candidate family.
+			key = fmt.Sprintf("%s|other-%d", f.m.kind, othersShrunk+1)
+		}
 		if d, ok := fams[key]; ok {
 			d.seenIn = append(d.seenIn, f.index)
 			continue
@@ -652,29 +680,21 @@ func xdDedupe(t *testing.T, s *xdSession, g *grid, p *parser,
 			family:   fam,
 			seenIn:   []int{f.index},
 			rawInput: f.m.input,
+			rep:      f,
 		}
 		fams[key] = d
 		order = append(order, d)
 	}
-	// Shrink one representative per family - the shortest raw input, so
-	// the ddmin passes are few - and re-run the minimal form for its own
-	// detail and drill-down views.
+	// Shrink the representative that created each family and re-run the
+	// minimal form for its own detail and drill-down views. The failing
+	// SGR sample cells ride along, or an attribute-only mismatch could
+	// not reproduce during shrinking.
 	for _, d := range order {
-		var pick xdiffFailure
-		pickLen := 1 << 30
-		for _, f := range failures {
-			if xdFamily(f.m.kind, xdConcat(f.ops)) != d.family ||
-				f.m.kind != d.kind {
-				continue
-			}
-			if n := len(xdConcat(f.ops)); n < pickLen {
-				pickLen, pick = n, f
-			}
-		}
-		minOps := xdShrink(t, s, g, p, pick.ops, pick.m.kind)
+		pick := d.rep
+		minOps := xdShrink(t, s, g, p, pick.ops, pick.m.kind, pick.m.sample)
 		d.minOps = minOps
 		d.minInput = xdQuote(xdConcat(minOps))
-		if m := xdRunCase(s, g, p, xdConcat(minOps), nil); m != nil &&
+		if m := xdRunCase(s, g, p, xdConcat(minOps), pick.m.sample); m != nil &&
 			m.kind == d.kind {
 			d.minDetail = m.detail
 			d.xCells = m.xCells
@@ -704,17 +724,21 @@ type xdDiffFamily struct {
 	seenIn    []int
 	shrunk    bool
 	rawInput  string
+	// rep is the failure that created the family; the shrinker runs on
+	// it, not on any later failure that joined the same bucket.
+	rep xdiffFailure
 }
 
 // xdShrink greedily removes ops while the same mismatch kind reproduces on
 // a reset state, then tries bare (parameter-less) forms of the remaining
 // CSI ops. It is a one-pass ddmin: good enough to expose the operative
-// sequence, and cheap.
+// sequence, and cheap. sample is the failing case's SGR sample cells; they
+// must be compared, or an attribute-only mismatch can never reproduce.
 func xdShrink(t *testing.T, s *xdSession, g *grid, p *parser, ops []xdOp,
-	kind string) []xdOp {
+	kind string, sample [][2]int) []xdOp {
 
 	repro := func(ops []xdOp) bool {
-		m := xdRunCase(s, g, p, xdConcat(ops), nil)
+		m := xdRunCase(s, g, p, xdConcat(ops), sample)
 		return m != nil && m.kind == kind
 	}
 	cur := append([]xdOp(nil), ops...)

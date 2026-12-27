@@ -63,14 +63,24 @@ def reassert_raw(stop_at, fd=0):
 
 
 def main():
-    registry_port = int(sys.argv[1])
+    # Both arguments come from ptyd, the only caller, but they are
+    # command-line input all the same: digits only, and nothing that
+    # could travel through a file path.
+    if len(sys.argv) != 3:
+        sys.exit(2)
+    registry_port = sys.argv[1]
     sid = sys.argv[2]
+    if not registry_port.isdigit() or not sid.isdigit():
+        sys.exit(2)
+    registry_port = int(registry_port)
 
-    # Divert stderr off the pty (it would render on the screen under test).
+    # Divert stderr off the pty (it would render on the screen under
+    # test) into the container's private, user-owned log directory.
     try:
-        os.makedirs("/tmp/bridge-err", exist_ok=True)
-        err_fd = os.open("/tmp/bridge-err/%s.err" % sid,
-                         os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+        err_dir = "/var/lib/ptyd"
+        os.makedirs(err_dir, exist_ok=True)
+        err_fd = os.open(os.path.join(err_dir, "bridge-%s.err" % sid),
+                         os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         os.dup2(err_fd, 2)
         os.close(err_fd)
     except OSError:
