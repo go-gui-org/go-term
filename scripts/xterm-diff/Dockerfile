@@ -21,11 +21,11 @@ COPY entrypoint.sh /opt/entrypoint.sh
 # /var/lib/ptyd holds the per-session stderr logs: a private,
 # user-owned directory instead of a shared /tmp path. /tmp/.X11-unix
 # is pre-created because Xvfb warns when it must make it as non-root,
-# even though it can.
+# even though it can. It stays owner-writable only: the container has
+# exactly one user, so the multi-user 1777 convention is not needed.
 RUN chmod +x /opt/entrypoint.sh \
     && mkdir -p /var/lib/ptyd /tmp/.X11-unix \
-    && chown ptyd:ptyd /var/lib/ptyd \
-    && chmod 1777 /tmp/.X11-unix
+    && chown ptyd:ptyd /var/lib/ptyd /tmp/.X11-unix
 
 USER ptyd
 

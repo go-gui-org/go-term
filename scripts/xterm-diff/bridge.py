@@ -64,22 +64,25 @@ def reassert_raw(stop_at, fd=0):
 
 def main():
     # Both arguments come from ptyd, the only caller, but they are
-    # command-line input all the same: digits only, and nothing that
-    # could travel through a file path.
+    # command-line input all the same. int() both validates and
+    # sanitizes: a non-numeric argument raises, and the value that
+    # reaches the log-file path is a number, never raw argv text.
     if len(sys.argv) != 3:
         sys.exit(2)
-    registry_port = sys.argv[1]
-    sid = sys.argv[2]
-    if not registry_port.isdigit() or not sid.isdigit():
+    try:
+        registry_port = int(sys.argv[1])
+        sid = int(sys.argv[2])
+    except ValueError:
         sys.exit(2)
-    registry_port = int(registry_port)
+    if registry_port <= 0 or sid <= 0:
+        sys.exit(2)
 
     # Divert stderr off the pty (it would render on the screen under
     # test) into the container's private, user-owned log directory.
     try:
         err_dir = "/var/lib/ptyd"
         os.makedirs(err_dir, exist_ok=True)
-        err_fd = os.open(os.path.join(err_dir, "bridge-%s.err" % sid),
+        err_fd = os.open(os.path.join(err_dir, "bridge-%d.err" % sid),
                          os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         os.dup2(err_fd, 2)
         os.close(err_fd)
