@@ -9,6 +9,9 @@
 !Makefile
 !LICENSE
 
+# Differential-harness container — see scripts/xterm-diff/README.md
+!scripts/xterm-diff/Dockerfile
+
 # Binaries
 main
 *.exe
