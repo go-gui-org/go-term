@@ -10,7 +10,11 @@ package term
 // the logical lines of scrollback plus screen are compared with the text
 // before it. A logical line is the wrapped physical rows joined, with
 // trailing default blanks trimmed. The cursor must stay on the same
-// character, and marks and images must stay on the same text.
+// character, and marks and images must stay on the same text. Cells are
+// compared whole (glyph, cluster, colors, attributes, link, underline), the
+// LinkID and clusterID a surviving cell carries are also resolved through
+// the grid's link and cluster tables so a lost or rewritten entry fails,
+// and the raw cursor must stay inside the grid.
 //
 // Every case where the reflow loses or changes content BY DESIGN, read from
 // term/grid_reflow.go. The test allows exactly these cases, each as
@@ -226,11 +230,22 @@ type rfSnap struct {
 	rowLine   []int // line index of each content row
 	cursorRow int   // content row of the cursor
 	cursorCol int   // raw CursorC; == cols encodes a pending wrap
-	marks     []mark
-	graphics  []graphic
-	cols      int
-	liveRows  int
-	sbLen     int
+	// cursorRawR/C are the unclamped cursor values. rfCompare fails when
+	// they sit outside the grid, so an out-of-range cursor cannot hide
+	// behind the clamp the line math applies.
+	cursorRawR int
+	cursorRawC int
+	marks      []mark
+	graphics   []graphic
+	cols       int
+	liveRows   int
+	sbLen      int
+	// linkText/clusterText resolve every LinkID/clusterID the snapshot's
+	// cells reference through the grid's tables. Comparing them catches
+	// losing or rewriting the entry behind an unchanged ID, which the
+	// cell-value comparison alone cannot see.
+	linkText    map[uint16]string
+	clusterText map[uint16]string
 }
 
 // rfCapture snapshots a grid. Caller holds g.Mu.
@@ -305,8 +320,25 @@ func rfCapture(g *grid) rfSnap {
 	}
 	s.cursorRow = cursorPhys
 	s.cursorCol = g.CursorC
+	s.cursorRawR, s.cursorRawC = g.CursorR, g.CursorC
 	s.marks = append([]mark(nil), g.Marks...)
 	s.graphics = append([]graphic(nil), g.Graphics...)
+	s.linkText = make(map[uint16]string)
+	s.clusterText = make(map[uint16]string)
+	for _, row := range s.rows {
+		for _, c := range row.cells {
+			if c.LinkID != 0 {
+				if _, ok := s.linkText[c.LinkID]; !ok {
+					s.linkText[c.LinkID] = g.links[c.LinkID]
+				}
+			}
+			if c.clusterID != 0 {
+				if _, ok := s.clusterText[c.clusterID]; !ok {
+					s.clusterText[c.clusterID] = g.clusters[c.clusterID]
+				}
+			}
+		}
+	}
 	return s
 }
 
@@ -532,6 +564,18 @@ func rfCompare(t *testing.T, trace []string, step int, before, after rfSnap, new
 	// exactly, so no harness premise is asserted here — any deviation
 	// between the grid and the expectation is a failure.
 
+	// The raw cursor must sit inside the grid — a pending wrap is the one
+	// legal past-the-edge column (CursorC == cols). The snapshots keep the
+	// unclamped values, so an out-of-range cursor fails here instead of
+	// being silently clamped away by the line math.
+	for _, snap := range []rfSnap{before, after} {
+		if snap.cursorRawR < 0 || snap.cursorRawR >= snap.liveRows ||
+			snap.cursorRawC < 0 || snap.cursorRawC > snap.cols {
+			fatal("cursor out of range: row=%d col=%d for a %dx%d grid",
+				snap.cursorRawR, snap.cursorRawC, snap.liveRows, snap.cols)
+		}
+	}
+
 	// Logical lines, in order, cell for cell.
 	if len(after.lines) != len(exp.lines) {
 		fatal("logical line count %d, want %d", len(after.lines), len(exp.lines))
@@ -595,6 +639,30 @@ func rfCompare(t *testing.T, trace []string, step int, before, after rfSnap, new
 	for i := range expGfx {
 		if after.graphics[i] != expGfx[i] {
 			fatal("graphic %d: got %+v, want %+v", i, after.graphics[i], expGfx[i])
+		}
+	}
+
+	// The text behind the IDs must survive too: the cell comparison pins
+	// LinkID and clusterID by value, and here every ID the after-state
+	// references must still resolve to the same URL / cluster string. A
+	// re-wrapped cell keeps its ID, so a missing or rewritten entry is
+	// text loss, not a designed trim.
+	for id, url := range after.linkText {
+		want, ok := before.linkText[id]
+		if !ok {
+			fatal("link id %d absent before the resize, resolves to %q after", id, url)
+		}
+		if want != url {
+			fatal("link id %d resolves to %q after the resize, want %q", id, url, want)
+		}
+	}
+	for id, text := range after.clusterText {
+		want, ok := before.clusterText[id]
+		if !ok {
+			fatal("cluster id %d absent before the resize, resolves to %q after", id, text)
+		}
+		if want != text {
+			fatal("cluster id %d resolves to %q after the resize, want %q", id, text, want)
 		}
 	}
 }
