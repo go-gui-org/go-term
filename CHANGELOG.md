@@ -31,7 +31,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- Bumped go-gui v0.101.0 → v0.102.0 (go-glyph stays at v1.31.0).
+- Bumped go-gui v0.101.0 → v0.103.0 and go-glyph v1.31.0 → v1.33.0. On macOS,
+  the default UI font is now SF, and the focus ring shows for keyboard use only.
 - **Drawing and parsing allocate and cost less.** A right-to-left row is
   reordered only when its text changes, text runs share memory blocks, and plain
   text skips the wide-character cleanup. On a 60x200 screen, a static frame

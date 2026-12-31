@@ -11,7 +11,7 @@ import (
 )
 
 func main() {
-	gui.SetTheme(gui.ThemeDark.WithBorders(true))
+	gui.SetTheme(gui.ThemeDark)
 
 	var tm *term.Term
 	w := gui.NewWindow(gui.WindowCfg{
