@@ -119,12 +119,12 @@ func (p *parser) handleKittyGraphics(payload []byte) {
 			p.kittyReplyFeatures(params)
 			return
 		}
-		p.kittyReply(params.imageID, params.quiet, true)
+		// A query answers as the real transmission would, so a client does
+		// not pick a medium that a=t / a=T then refuses.
+		p.kittyReply(params.imageID, params.quiet, kittyMediumSupported(params.medium))
 	case 't', 'T':
-		// File ('f'), temp-file ('t'), and shared-memory ('s') media all
-		// require reading arbitrary host resources — not implemented; reject
-		// explicitly so the client doesn't hang waiting for a response.
-		if params.medium == 'f' || params.medium == 't' || params.medium == 's' {
+		// Reject explicitly so the client doesn't hang waiting for a response.
+		if !kittyMediumSupported(params.medium) {
 			p.kittyReply(params.imageID, params.quiet, false)
 			return
 		}
@@ -139,6 +139,14 @@ func (p *parser) handleKittyGraphics(payload []byte) {
 		// Unknown action: reply with error so the client doesn't hang.
 		p.kittyReply(params.imageID, params.quiet, false)
 	}
+}
+
+// kittyMediumSupported reports whether go-term can read a transmission sent with
+// this t= value. Only direct data ('d') is implemented. File ('f'), temp-file
+// ('t') and shared-memory ('s') media let terminal output name host resources to
+// read. The query and transmit paths both use this, so they cannot disagree.
+func kittyMediumSupported(medium byte) bool {
+	return medium == 'd'
 }
 
 // splitKGPPayload splits a raw KGP body (after 'G') into parsed params and

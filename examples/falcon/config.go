@@ -140,15 +140,15 @@ func defaultTextStyle() gui.TextStyle {
 //
 // Wired to workspace.Cfg.OnColorScheme, so switching to a light terminal theme
 // takes the tab bar and borders with it instead of leaving a light pane inside
-// dark chrome. go-gui's theme is process-global and its Default*Style vars are
-// read when views are built; the workspace rebuilds its whole view tree on
-// every refresh, so a swap here shows up in the next frame.
+// dark chrome. go-gui's theme is process-global and is read when views are
+// built; the workspace rebuilds its whole view tree on every refresh, so a
+// swap here shows up in the next frame.
 func applyChrome(dark bool) {
 	base := gui.ThemeLight
 	if dark {
 		base = gui.ThemeDark
 	}
-	gui.SetTheme(base.WithBorders(true))
+	gui.SetTheme(base)
 }
 
 // defaultDownloadDir picks where OSC 1337 File= transfers land. Downloads are
