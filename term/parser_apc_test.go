@@ -799,12 +799,13 @@ func TestParser_APC_KittyQueryMedium(t *testing.T) {
 }
 
 // Query and transmit must not disagree about a medium.
+// The payload is a valid 1x1 RGBA pixel, so only the medium can cause a refusal.
 func TestParser_APC_KittyQueryMediumMatchesTransmit(t *testing.T) {
 	for _, medium := range []string{"f", "t", "s", "x"} {
 		t.Run(medium, func(t *testing.T) {
 			reply := func(action string) string {
 				h := newAPCHelper(t)
-				h.feedAPC("a=" + action + ",i=5,t=" + medium + ";/path")
+				h.feedAPC("a=" + action + ",i=5,f=32,s=1,v=1,t=" + medium + ";/wAA/w==")
 				return string(bytes.Join(h.replies, nil))
 			}
 			if q, tx := reply("q"), reply("t"); q != tx {
