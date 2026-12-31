@@ -770,6 +770,50 @@ func TestParser_APC_KittyPlace_UnknownID_ErrorReply(t *testing.T) {
 
 // --- File/temp-file medium rejection ---
 
+// A query must answer as the real transmission would. A client that reads OK for a
+// medium go-term refuses (tgk with t=f) sends it, gets EINVAL, and shows nothing.
+func TestParser_APC_KittyQueryMedium(t *testing.T) {
+	const (
+		ok      = "\x1b_Gi=5;OK\x1b\\"
+		refused = "\x1b_Gi=5;EINVAL:unsupported\x1b\\"
+	)
+	cases := []struct{ name, keys, want string }{
+		{"default", "", ok},
+		{"direct", ",t=d", ok},
+		{"file", ",t=f", refused},
+		{"temp file", ",t=t", refused},
+		{"shared memory", ",t=s", refused},
+		{"unknown", ",t=x", refused},
+		{"file q=1", ",t=f,q=1", refused},
+		{"file q=2", ",t=f,q=2", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newAPCHelper(t)
+			h.feedAPC("a=q,i=5" + tc.keys + ";")
+			if got := string(bytes.Join(h.replies, nil)); got != tc.want {
+				t.Errorf("reply = %q; want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// Query and transmit must not disagree about a medium.
+func TestParser_APC_KittyQueryMediumMatchesTransmit(t *testing.T) {
+	for _, medium := range []string{"f", "t", "s", "x"} {
+		t.Run(medium, func(t *testing.T) {
+			reply := func(action string) string {
+				h := newAPCHelper(t)
+				h.feedAPC("a=" + action + ",i=5,t=" + medium + ";/path")
+				return string(bytes.Join(h.replies, nil))
+			}
+			if q, tx := reply("q"), reply("t"); q != tx {
+				t.Errorf("query reply %q; transmit reply %q", q, tx)
+			}
+		})
+	}
+}
+
 func TestParser_APC_KittyFileMediumRejected(t *testing.T) {
 	h := newAPCHelper(t)
 	// t=f requests pixel data from a host file path — not implemented.

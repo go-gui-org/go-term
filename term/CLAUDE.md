@@ -190,7 +190,9 @@ Supports a modern xterm/kitty-compatible subset:
   Not implemented: relative placements (`P=`/`Q=`), z-index (`z=`), source
   rectangles (`x`/`y`/`w`/`h`), pixel offsets (`X=`/`Y=`). A feature query
   (`a=q,e=T`) gets `e=T` and the supported keys that it sent
-  (`kittyReplyFeatures`). Other `e=` values get a plain `OK`.
+  (`kittyReplyFeatures`). Other `e=` values get a plain `OK`. A plain `a=q` and
+  `a=t`/`a=T` accept the same `t=` media (`kittyMediumSupported`, only `d`), so
+  a query never offers a medium that a transmission refuses.
 
 Unicode placeholders (`U=1`) are a second, cell-driven image layer and the only
 one that survives a layout-managed host (tmux, vim, yazi). A virtual placement

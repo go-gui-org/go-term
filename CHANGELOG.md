@@ -44,6 +44,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A Kitty graphics query (`a=q`) for a file, temporary file or shared memory
+  transmission now gets an error, not `OK`. go-term does not read these media.
+  Before, `tg show` sent a file path and failed with `EINVAL: unsupported`. A
+  client now sends the image data inline.
 - Kitty Unicode placeholder images are visible on cells that have a background
   color. The cell fills painted over them, so an application such as diurnal
   showed blank areas. Transparent pixels show the cell background.
